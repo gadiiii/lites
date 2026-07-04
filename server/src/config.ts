@@ -56,7 +56,12 @@ export const config: Config = {
   serialPort:     getEnv('SERIAL_PORT', '/dev/ttyUSB0'),
   dmxFps:         getEnvInt('DMX_FPS', 40),
   wsPort:         getEnvInt('WS_PORT', 3000),
-  showFilePath:   path.resolve(process.cwd(), getEnv('SHOW_FILE', '../data/show.json')),
+  // Default resolves relative to this module (server/src or server/dist), NOT
+  // process.cwd() — starting the server from the repo root vs. server/ must not
+  // silently fork the show file. An explicit SHOW_FILE resolves against cwd.
+  showFilePath:   process.env['SHOW_FILE']
+    ? path.resolve(process.cwd(), process.env['SHOW_FILE'])
+    : path.resolve(__dirname, '../../data/show.json'),
   adminPassword:  process.env['ADMIN_PASSWORD'] || null,
   outputDriver:   (validDrivers.includes(rawDriver as OutputDriverType) ? rawDriver : 'enttec-usb') as OutputDriverType,
   artnetIp:       getEnv('ARTNET_IP', '255.255.255.255'),

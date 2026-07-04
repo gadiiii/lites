@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useShowStore } from '../store/useShowStore.js';
 import { useShallow } from 'zustand/react/shallow';
 import type { Timeline, TimelineEvent, TimelinePlayback, ClientMessage } from '../types.js';
@@ -178,7 +178,29 @@ function TimelineEditor({ timeline, playback, fixtures, zoom, onZoomChange, ws }
   };
 
   const isPlaying = playback.playing;
-  const position = playback.position;
+
+  // The server only broadcasts playback position on transport events
+  // (play/stop/jump), so extrapolate between broadcasts with the local clock
+  // to keep the playhead moving during playback.
+  const [position, setPosition] = useState(playback.position);
+  useEffect(() => {
+    if (!playback.playing) {
+      setPosition(playback.position);
+      return;
+    }
+    const receivedAt = performance.now();
+    let raf: number;
+    const step = () => {
+      let pos = playback.position + (performance.now() - receivedAt);
+      pos = timeline.loop && timeline.duration > 0
+        ? pos % timeline.duration
+        : Math.min(pos, timeline.duration);
+      setPosition(pos);
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [playback.playing, playback.position, timeline.duration, timeline.loop]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -258,7 +280,7 @@ function TimelineEditor({ timeline, playback, fixtures, zoom, onZoomChange, ws }
             left: LABEL_WIDTH + position * pxPerMs,
             width: 2,
             bottom: 0,
-            background: '#f5a623',
+            background: T.accent,
             pointerEvents: 'none',
             zIndex: 10,
           }} />

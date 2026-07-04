@@ -62,6 +62,7 @@ export class TimelineEngine {
           pos = 0;
         } else {
           pb.playing = false;
+          pb.startPosMs = tl.duration; // park the playhead at the end
           anyUpdate = true;
           continue;
         }
@@ -90,6 +91,9 @@ export class TimelineEngine {
   go(timelineId: string): void {
     const pb = this.playback.get(timelineId);
     if (!pb) return;
+    // If paused at the end, restart from the top instead of instantly finishing
+    const tl = this.timelines.get(timelineId);
+    if (tl && pb.startPosMs >= tl.duration) pb.startPosMs = 0;
     pb.playing = true;
     pb.startRealMs = Date.now();
     this.broadcastUpdate();
@@ -98,6 +102,12 @@ export class TimelineEngine {
   stop(timelineId: string): void {
     const pb = this.playback.get(timelineId);
     if (!pb) return;
+    if (pb.playing) {
+      // Capture the position so a subsequent go() resumes from the pause point
+      const tl = this.timelines.get(timelineId);
+      const pos = pb.startPosMs + (Date.now() - pb.startRealMs);
+      pb.startPosMs = tl ? Math.min(tl.duration, pos) : pos;
+    }
     pb.playing = false;
     this.broadcastUpdate();
   }

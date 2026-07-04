@@ -704,7 +704,8 @@ export class WsServer {
   private handleMoveFixture(fixtureId: string, x: number, y: number): void {
     this.showState = { ...this.showState, fixturePositions: { ...this.showState.fixturePositions, [fixtureId]: { x, y } } };
     this.persistence.scheduleSave(this.showState);
-    this.broadcast(this.buildStateMsg());
+    // patchUpdate carries positions — no need to broadcast the full show state
+    this.broadcastPatchUpdate();
   }
 
   private handleSetBlackout(active: boolean): void {

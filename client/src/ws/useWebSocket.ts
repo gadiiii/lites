@@ -34,6 +34,7 @@ export function useWebSocket() {
   const ws = useRef<WebSocket | null>(null);
   const reconnectDelay = useRef(BASE_RECONNECT_MS);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const disposed = useRef(false);
   const rafPending = useRef(false);
   const pendingMsg = useRef<ClientMessage | null>(null);
 
@@ -148,23 +149,27 @@ export function useWebSocket() {
     socket.addEventListener('message', handleMessage);
 
     socket.addEventListener('close', () => {
-      console.log(`[WS] Disconnected. Reconnecting in ${reconnectDelay.current}ms…`);
       setConnected(false);
       ws.current = null;
+      // Don't reconnect after the owning component unmounted — the close
+      // event fires asynchronously, after cleanup has already run.
+      if (disposed.current) return;
+      console.log(`[WS] Disconnected. Reconnecting in ${reconnectDelay.current}ms…`);
       reconnectTimer.current = setTimeout(() => {
         reconnectDelay.current = Math.min(reconnectDelay.current * 2, MAX_RECONNECT_MS);
         connect();
       }, reconnectDelay.current);
     });
 
-    socket.addEventListener('error', (e) => {
-      console.error('[WS] Error:', e);
-    });
+    // No 'error' listener: the browser's error event carries no detail and a
+    // 'close' event (which logs and schedules the reconnect) always follows.
   }, [handleMessage, setConnected]);
 
   useEffect(() => {
+    disposed.current = false;
     connect();
     return () => {
+      disposed.current = true;
       if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
       ws.current?.close();
     };
