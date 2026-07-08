@@ -10,6 +10,7 @@ import ShowPage from './components/ShowPage.js';
 import SettingsPage from './components/SettingsPage.js';
 import SimplePageAdmin from './components/SimplePageAdmin.js';
 import LoginPage from './components/LoginPage.js';
+import ToastHost from './components/ToastHost.js';
 import { useKeyboardShortcuts } from './ws/useKeyboardShortcuts.js';
 import { T } from './theme.js';
 
@@ -109,6 +110,8 @@ export default function App() {
           <SimplePageAdmin ws={ws} />
         </div>
       )}
+
+      <ToastHost />
     </div>
   );
 }

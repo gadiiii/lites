@@ -30,6 +30,23 @@ function emitShowExport(data: unknown) {
   window.dispatchEvent(new CustomEvent('lites:showExport', { detail: data }));
 }
 
+/**
+ * Map server error codes to user-facing toast copy. Server messages for
+ * NOT_FOUND / CONFLICT / FORBIDDEN are already human-readable — pass through.
+ */
+function toastForError(code: string, message: string): { kind: 'error' | 'info'; text: string } {
+  switch (code) {
+    case 'PARSE_ERROR':
+    case 'VALIDATION_ERROR':
+      return { kind: 'error', text: 'Invalid values — change was rejected' };
+    case 'ADDRESS_CONFLICT':
+      // A warning, not a failure: the fixture is still added/updated
+      return { kind: 'info', text: `DMX address conflict: ${message.replace('Address overlaps: ', '')}` };
+    default:
+      return { kind: 'error', text: message };
+  }
+}
+
 export function useWebSocket() {
   const ws = useRef<WebSocket | null>(null);
   const reconnectDelay = useRef(BASE_RECONNECT_MS);
@@ -53,6 +70,9 @@ export function useWebSocket() {
     applyOscConfigUpdate,
     applyOutputDriverUpdate,
     applyTimelinesUpdate,
+    applyUndoUpdate,
+    applyStageBackgroundUpdate,
+    addToast,
     setConnected,
   } = useShowStore.getState();
 
@@ -110,9 +130,18 @@ export function useWebSocket() {
       case 'showExport':
         emitShowExport(msg.data);
         break;
-      case 'error':
-        console.warn('[WS] Server error:', msg.code, msg.message);
+      case 'undoUpdate':
+        applyUndoUpdate(msg.available, msg.label);
         break;
+      case 'stageBackgroundUpdate':
+        applyStageBackgroundUpdate(msg.background);
+        break;
+      case 'error': {
+        console.warn('[WS] Server error:', msg.code, msg.message);
+        const { kind, text } = toastForError(msg.code, msg.message);
+        addToast(kind, text);
+        break;
+      }
     }
   }, [
     hydrate,
@@ -129,6 +158,9 @@ export function useWebSocket() {
     applyOscConfigUpdate,
     applyOutputDriverUpdate,
     applyTimelinesUpdate,
+    applyUndoUpdate,
+    applyStageBackgroundUpdate,
+    addToast,
   ]);
 
   const connect = useCallback(() => {

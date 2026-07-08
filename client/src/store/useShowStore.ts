@@ -23,11 +23,22 @@ import type {
   Profile,
   ShowState,
   SimplePageConfig,
+  StageBackground,
   Timeline,
   TimelinePlayback,
   DmxUpdateMsg,
   PatchUpdateMsg,
 } from '../types.js';
+
+export type ToastKind = 'error' | 'success' | 'info';
+
+export interface Toast {
+  id: number;
+  kind: ToastKind;
+  text: string;
+}
+
+let nextToastId = 1;
 
 interface ShowStore {
   // ── Data ──────────────────────────────────────────────────────────────────
@@ -54,12 +65,18 @@ interface ShowStore {
   timelines: Record<string, Timeline>;
   timelinePlayback: Record<string, TimelinePlayback>;
 
+  stageBackground: StageBackground | null;
+  undoAvailable: boolean;
+  undoLabel: string | null;
+
   // ── UI state ──────────────────────────────────────────────────────────────
   /** Ordered array of selected fixture IDs. First element is the "primary" (shown in BottomPanel). */
   selectedFixtureIds: string[];
   /** Selected group ID (clicking a group name selects all its fixtures). */
   selectedGroupId: string | null;
   connected: boolean;
+  /** Transient notification queue (capped at 5, newest last) */
+  toasts: Toast[];
 
   // ── Actions ───────────────────────────────────────────────────────────────
 
@@ -105,6 +122,16 @@ interface ShowStore {
   /** Timelines and playback changed */
   applyTimelinesUpdate: (timelines: Record<string, Timeline>, playback: Record<string, TimelinePlayback>) => void;
 
+  /** Undo stack availability changed */
+  applyUndoUpdate: (available: boolean, label: string | null) => void;
+
+  /** Stage background image changed */
+  applyStageBackgroundUpdate: (background: StageBackground | null) => void;
+
+  /** Queue a transient notification (capped at 5; identical consecutive texts are deduped) */
+  addToast: (kind: ToastKind, text: string) => void;
+  dismissToast: (id: number) => void;
+
   /** Select exactly one fixture (or none). Replaces any existing selection. */
   setSelectedFixture: (id: string | null) => void;
   /** Add/remove a fixture from the selection without clearing others (Shift+click). */
@@ -149,9 +176,13 @@ export const useShowStore = create<ShowStore>((set, get) => ({
   outputDriverStatus: 'disconnected',
   timelines: {},
   timelinePlayback: {},
+  stageBackground: null,
+  undoAvailable: false,
+  undoLabel: null,
   selectedFixtureIds: [],
   selectedGroupId: null,
   connected: false,
+  toasts: [],
 
   hydrate: (state) =>
     set({
@@ -173,6 +204,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
       outputDriverConfig: state.outputDriverConfig ?? { driver: 'enttec-usb' },
       timelines: state.timelines ?? {},
       timelinePlayback: state.timelinePlayback ?? {},
+      stageBackground: state.stageBackground ?? null,
     }),
 
   applyDmxUpdate: (msg) =>
@@ -213,6 +245,20 @@ export const useShowStore = create<ShowStore>((set, get) => ({
   applyOutputDriverUpdate: (outputDriverConfig, outputDriverStatus) => set({ outputDriverConfig, outputDriverStatus }),
 
   applyTimelinesUpdate: (timelines, timelinePlayback) => set({ timelines, timelinePlayback }),
+
+  applyUndoUpdate: (undoAvailable, undoLabel) => set({ undoAvailable, undoLabel }),
+
+  applyStageBackgroundUpdate: (stageBackground) => set({ stageBackground }),
+
+  addToast: (kind, text) =>
+    set((s) => {
+      const newest = s.toasts[s.toasts.length - 1];
+      if (newest && newest.text === text) return s; // dedupe rapid repeats
+      const toasts = [...s.toasts, { id: nextToastId++, kind, text }];
+      return { toasts: toasts.slice(-5) };
+    }),
+
+  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
   setSelectedFixture: (id) => set({ selectedFixtureIds: id ? [id] : [], selectedGroupId: null }),
 
