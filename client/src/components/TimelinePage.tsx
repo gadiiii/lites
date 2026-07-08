@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useShowStore } from '../store/useShowStore.js';
 import { useShallow } from 'zustand/react/shallow';
 import type { Timeline, TimelineEvent, TimelinePlayback, ClientMessage } from '../types.js';
@@ -177,6 +177,17 @@ function TimelineEditor({ timeline, playback, fixtures, zoom, onZoomChange, ws }
     ws.send({ type: 'deleteTimelineEvent', timelineId: timeline.id, eventId });
   };
 
+  const commitEvent = (eventId: string, changes: { time?: number; fadeIn?: number }) => {
+    ws.send({ type: 'updateTimelineEvent', timelineId: timeline.id, eventId, changes });
+  };
+
+  /** Click on empty ruler/track space → jump the playhead there (100ms snap) */
+  const jumpToClick = (e: React.MouseEvent<HTMLElement>, el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    const ms = Math.max(0, Math.min(timeline.duration, snapMs((e.clientX - rect.left) / pxPerMs)));
+    ws.send({ type: 'timelineJump', timelineId: timeline.id, positionMs: ms });
+  };
+
   const isPlaying = playback.playing;
 
   // The server only broadcasts playback position on transport events
@@ -271,7 +282,7 @@ function TimelineEditor({ timeline, playback, fixtures, zoom, onZoomChange, ws }
       <div style={{ flex: 1, overflow: 'auto', position: 'relative' }}>
         <div style={{ minWidth: totalWidth, position: 'relative' }}>
           {/* Ruler */}
-          <TimelineRuler duration={timeline.duration} pxPerMs={pxPerMs} labelWidth={LABEL_WIDTH} />
+          <TimelineRuler duration={timeline.duration} pxPerMs={pxPerMs} labelWidth={LABEL_WIDTH} onJump={jumpToClick} />
 
           {/* Playhead */}
           <div style={{
@@ -307,9 +318,21 @@ function TimelineEditor({ timeline, playback, fixtures, zoom, onZoomChange, ws }
                 }}>
                   {fixture?.name ?? fixtureId}
                 </div>
-                <div style={{ position: 'relative', flex: 1 }}>
+                <div
+                  style={{ position: 'relative', flex: 1 }}
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) jumpToClick(e, e.currentTarget);
+                  }}
+                >
                   {events.map((ev) => (
-                    <EventBlock key={ev.id} event={ev} pxPerMs={pxPerMs} onDelete={() => deleteEvent(ev.id)} />
+                    <EventBlock
+                      key={ev.id}
+                      event={ev}
+                      pxPerMs={pxPerMs}
+                      duration={timeline.duration}
+                      onCommit={(changes) => commitEvent(ev.id, changes)}
+                      onDelete={() => deleteEvent(ev.id)}
+                    />
                   ))}
                 </div>
               </div>
@@ -355,7 +378,12 @@ function TimelineEditor({ timeline, playback, fixtures, zoom, onZoomChange, ws }
 
 // ── Ruler ─────────────────────────────────────────────────────────────────────
 
-function TimelineRuler({ duration, pxPerMs, labelWidth }: { duration: number; pxPerMs: number; labelWidth: number }) {
+function TimelineRuler({ duration, pxPerMs, labelWidth, onJump }: {
+  duration: number;
+  pxPerMs: number;
+  labelWidth: number;
+  onJump?: (e: React.MouseEvent<HTMLElement>, el: HTMLElement) => void;
+}) {
   const step = pxPerMs > 0.2 ? 1000 : pxPerMs > 0.05 ? 5000 : 10000;
   const marks: number[] = [];
   for (let ms = 0; ms <= duration; ms += step) marks.push(ms);
@@ -369,7 +397,11 @@ function TimelineRuler({ duration, pxPerMs, labelWidth }: { duration: number; px
       position: 'relative',
     }}>
       <div style={{ width: labelWidth, flexShrink: 0, borderRight: `1px solid ${T.border}` }} />
-      <div style={{ flex: 1, position: 'relative' }}>
+      <div
+        style={{ flex: 1, position: 'relative', cursor: onJump ? 'pointer' : 'default' }}
+        onClick={onJump ? (e) => onJump(e, e.currentTarget) : undefined}
+        title="Click to move the playhead"
+      >
         {marks.map((ms) => (
           <div
             key={ms}
@@ -396,13 +428,87 @@ function TimelineRuler({ duration, pxPerMs, labelWidth }: { duration: number; px
 
 // ── Event block ────────────────────────────────────────────────────────────────
 
-function EventBlock({ event, pxPerMs, onDelete }: { event: TimelineEvent; pxPerMs: number; onDelete: () => void }) {
-  const left = event.time * pxPerMs;
-  const width = Math.max(event.fadeIn * pxPerMs, 6);
+/** Snap a ms value to the 100ms editing grid */
+const snapMs = (v: number) => Math.round(v / 100) * 100;
+
+interface EventBlockProps {
+  event: TimelineEvent;
+  pxPerMs: number;
+  /** Timeline duration (ms) — clamps drags */
+  duration: number;
+  onCommit: (changes: { time?: number; fadeIn?: number }) => void;
+  onDelete: () => void;
+}
+
+function EventBlock({ event, pxPerMs, duration, onCommit, onDelete }: EventBlockProps) {
+  // Drag body = move (time); drag right-edge handle = stretch (fadeIn).
+  // `preview` holds the local position during the drag AND until the server's
+  // timelinesUpdate confirms it — otherwise the block snaps back for a frame.
+  const drag = useRef<{ mode: 'move' | 'stretch'; startX: number; startTime: number; startFade: number; moved: boolean } | null>(null);
+  const [preview, setPreview] = useState<{ time: number; fadeIn: number } | null>(null);
+
+  useEffect(() => {
+    if (preview && event.time === preview.time && event.fadeIn === preview.fadeIn) {
+      setPreview(null);
+    }
+  }, [event.time, event.fadeIn, preview]);
+
+  const beginDrag = (e: React.PointerEvent, mode: 'move' | 'stretch') => {
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    drag.current = { mode, startX: e.clientX, startTime: event.time, startFade: event.fadeIn, moved: false };
+  };
+
+  const handleMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.startX;
+    if (!d.moved && Math.abs(dx) < 3) return; // plain clicks don't commit
+    d.moved = true;
+    const deltaMs = dx / pxPerMs;
+    if (d.mode === 'move') {
+      setPreview({ time: Math.max(0, Math.min(duration, d.startTime + deltaMs)), fadeIn: d.startFade });
+    } else {
+      setPreview({ time: d.startTime, fadeIn: Math.max(0, d.startFade + deltaMs) });
+    }
+  };
+
+  const handleUp = (e: React.PointerEvent) => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d) return;
+    if (!d.moved) { setPreview(null); return; }
+    const deltaMs = (e.clientX - d.startX) / pxPerMs;
+    if (d.mode === 'move') {
+      const time = snapMs(Math.max(0, Math.min(duration, d.startTime + deltaMs)));
+      if (time !== event.time) {
+        setPreview({ time, fadeIn: d.startFade });
+        onCommit({ time });
+      } else {
+        setPreview(null);
+      }
+    } else {
+      const fadeIn = snapMs(Math.max(0, d.startFade + deltaMs));
+      if (fadeIn !== event.fadeIn) {
+        setPreview({ time: d.startTime, fadeIn });
+        onCommit({ fadeIn });
+      } else {
+        setPreview(null);
+      }
+    }
+  };
+
+  const shownTime = preview?.time ?? event.time;
+  const shownFade = preview?.fadeIn ?? event.fadeIn;
+  const left = shownTime * pxPerMs;
+  const width = Math.max(shownFade * pxPerMs, 6);
   const brightness = Math.round((event.value / 255) * 100);
 
   return (
     <div
+      onPointerDown={(e) => beginDrag(e, 'move')}
+      onPointerMove={handleMove}
+      onPointerUp={handleUp}
       style={{
         position: 'absolute',
         top: 3,
@@ -416,20 +522,38 @@ function EventBlock({ event, pxPerMs, onDelete }: { event: TimelineEvent; pxPerM
         alignItems: 'center',
         justifyContent: 'space-between',
         padding: '0 4px',
-        overflow: 'hidden',
-        cursor: 'default',
+        overflow: 'visible',
+        cursor: 'grab',
+        userSelect: 'none',
+        touchAction: 'none',
       }}
-      title={`${event.param}=${event.value} @${event.time}ms fade${event.fadeIn}ms`}
+      title={`${event.param}=${event.value} @${snapMs(shownTime)}ms fade${snapMs(shownFade)}ms — drag to move, drag right edge to stretch`}
     >
-      <span style={{ fontSize: 9, color: '#e0f4ff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+      <span style={{ fontSize: 9, color: '#e0f4ff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', pointerEvents: 'none' }}>
         {event.param}:{event.value}
       </span>
       <button
+        onPointerDown={(e) => e.stopPropagation()}
         onClick={onDelete}
         style={{ background: 'none', border: 'none', color: T.danger, cursor: 'pointer', fontSize: 11, padding: 0, lineHeight: 1, flexShrink: 0 }}
       >
         ×
       </button>
+      {/* Stretch handle — overlaps the right edge so tiny fades stay grabbable */}
+      <div
+        onPointerDown={(e) => beginDrag(e, 'stretch')}
+        onPointerMove={handleMove}
+        onPointerUp={handleUp}
+        style={{
+          position: 'absolute',
+          right: -4,
+          top: 0,
+          width: 8,
+          height: '100%',
+          cursor: 'ew-resize',
+          touchAction: 'none',
+        }}
+      />
     </div>
   );
 }

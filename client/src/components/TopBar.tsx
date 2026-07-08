@@ -14,6 +14,15 @@ export default function TopBar({ ws }: Props) {
   const connected     = useShowStore((s) => s.connected);
   const setBlackout   = useShowStore((s) => s.setBlackout);
   const setMasterDimmerLocal = useShowStore((s) => s.setMasterDimmer);
+  const undoAvailable = useShowStore((s) => s.undoAvailable);
+  const undoLabel     = useShowStore((s) => s.undoLabel);
+  const addToast      = useShowStore((s) => s.addToast);
+
+  const handleUndo = () => {
+    if (!undoAvailable) return;
+    ws.send({ type: 'undo' });
+    addToast('success', `Undo: ${undoLabel ?? 'last operation'}`);
+  };
 
   const toggleBlackout = () => {
     const next = !blackout;
@@ -222,6 +231,18 @@ export default function TopBar({ ws }: Props) {
         />
         Blackout
       </button>
+
+      {/* Undo */}
+      <Btn
+        size="sm"
+        variant="ghost"
+        onClick={handleUndo}
+        disabled={!undoAvailable}
+        title={undoAvailable ? `Undo ${undoLabel}` : 'Nothing to undo'}
+        style={{ opacity: undoAvailable ? 1 : 0.4 }}
+      >
+        ↩ Undo
+      </Btn>
 
       {/* Export / Import */}
       <Btn size="sm" variant="ghost" onClick={handleExport} title="Export show to JSON">Export</Btn>

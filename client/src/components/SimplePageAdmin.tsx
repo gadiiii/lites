@@ -33,6 +33,16 @@ const PRESET_COLORS = [
   '#8bc34a', '#ff9800', '#ff5722', '#607d8b',
 ];
 
+/** Transition fade choices shown for the page default and per-tile override */
+const FADE_STEPS: { ms: number; label: string }[] = [
+  { ms: 0,    label: 'Instant' },
+  { ms: 500,  label: '0.5s fade' },
+  { ms: 1000, label: '1s fade' },
+  { ms: 2000, label: '2s fade' },
+  { ms: 3000, label: '3s fade' },
+  { ms: 5000, label: '5s fade' },
+];
+
 function newTile(order: number): SimpleTile {
   return {
     id: Math.random().toString(36).slice(2, 10),
@@ -154,7 +164,7 @@ export default function SimplePageAdmin({ ws }: Props) {
 
           {/* Columns */}
           <Label>Columns</Label>
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
             {([2, 3, 4] as const).map((n) => (
               <Btn
                 key={n}
@@ -164,6 +174,19 @@ export default function SimplePageAdmin({ ws }: Props) {
               >{n}</Btn>
             ))}
           </div>
+
+          {/* Default transition — applied to preset/scene tiles unless overridden */}
+          <Label as="label">Default Transition</Label>
+          <Select
+            value={String(config.defaultFadeMs ?? 0)}
+            onChange={(e) => save({ ...config, defaultFadeMs: Number(e.target.value) })}
+            style={{ width: '100%', boxSizing: 'border-box' }}
+            title="How preset and scene tiles fade in (per-tile overrides win)"
+          >
+            {FADE_STEPS.map((f) => (
+              <option key={f.ms} value={f.ms}>{f.label}</option>
+            ))}
+          </Select>
         </div>
 
         {/* Tile list */}
@@ -313,6 +336,23 @@ function TileEditor({ tile, presets, cuelists, onChange }: TileEditorProps) {
             <option value="">— select —</option>
             {Object.values(cuelists).map((c) => (
               <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </Select>
+        </div>
+      )}
+
+      {/* Transition override — only preset/scene tiles fade */}
+      {(tile.type === 'preset' || tile.type === 'scene') && (
+        <div>
+          <Label as="label">Transition</Label>
+          <Select
+            value={tile.fadeMs === undefined ? 'default' : String(tile.fadeMs)}
+            onChange={(e) => onChange({ fadeMs: e.target.value === 'default' ? undefined : Number(e.target.value) })}
+            style={{ width: '100%', boxSizing: 'border-box' }}
+          >
+            <option value="default">Use page default</option>
+            {FADE_STEPS.map((f) => (
+              <option key={f.ms} value={f.ms}>{f.label}</option>
             ))}
           </Select>
         </div>

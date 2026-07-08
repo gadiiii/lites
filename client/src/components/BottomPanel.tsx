@@ -5,11 +5,12 @@
  * Three sections: Dimmer | Channel faders (R/G/B/…) | Fixture Info
  */
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { T } from '../theme.js';
 import { Badge, Label, Divider } from '../ui.js';
 import { useShowStore } from '../store/useShowStore.js';
 import DimmerSlider from './DimmerSlider.js';
+import XYPad from './XYPad.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
 import type { FixtureParams } from '../types.js';
 
@@ -128,12 +129,37 @@ export default function BottomPanel({ ws }: Props) {
   const hasFixture = selectedIds.length > 0 && !!fixture;
   const multiSelect = selectedIds.length > 1;
 
+  // Moving-head support: profiles with both pan and tilt get an XY pad,
+  // and those two channels are pulled out of the generic sliders.
+  const hasPanTilt = !!profile
+    && profile.params['pan'] !== undefined
+    && profile.params['tilt'] !== undefined;
+
   // All non-dimmer channels from this fixture's profile, sorted by DMX offset
-  const channelParams: [string, number][] = profile
+  const channelParams: [string, number][] = (profile
     ? Object.entries(profile.params)
         .filter(([name]) => name !== 'dimmer')
         .sort(([, a], [, b]) => a - b)
-    : [['red', 1], ['green', 2], ['blue', 3]];
+    : [['red', 1], ['green', 2], ['blue', 3]] as [string, number][])
+    .filter(([name]) => !(hasPanTilt && (name === 'pan' || name === 'tilt')));
+
+  // rAF-gated pan/tilt sender — one setFixture per selected fixture per frame.
+  // (ws.throttledSend has a single pending slot, so a multi-select loop
+  // through it would drop all but the last fixture.)
+  const xyPending = useRef<{ pan: number; tilt: number } | null>(null);
+  const xyRafQueued = useRef(false);
+  const sendPanTilt = useCallback((pan: number, tilt: number) => {
+    xyPending.current = { pan, tilt };
+    if (xyRafQueued.current) return;
+    xyRafQueued.current = true;
+    requestAnimationFrame(() => {
+      xyRafQueued.current = false;
+      if (xyPending.current) {
+        sendParams({ pan: xyPending.current.pan, tilt: xyPending.current.tilt });
+        xyPending.current = null;
+      }
+    });
+  }, [sendParams]);
 
   // Whether the profile has all three RGB channels (needed for the wheel toggle)
   const hasRgb = RGB_NAMES.size > 0 && ['red', 'green', 'blue'].every(
@@ -315,6 +341,30 @@ export default function BottomPanel({ ws }: Props) {
           </div>
         )}
       </section>
+
+      {/* ── Section B2: Pan/tilt XY pad (moving heads only) ───────────────── */}
+      {hasPanTilt && (
+        <>
+          <Divider orientation="vertical" />
+          <section
+            style={{
+              flex: '0 0 auto',
+              padding: '10px 14px',
+              display: 'flex',
+              flexDirection: 'column',
+              opacity: hasFixture ? 1 : 0.3,
+              pointerEvents: hasFixture ? 'auto' : 'none',
+            }}
+          >
+            <Label style={{ marginBottom: 10 }}>Position</Label>
+            <XYPad
+              pan={(p as unknown as Record<string, number>)['pan'] ?? 0}
+              tilt={(p as unknown as Record<string, number>)['tilt'] ?? 0}
+              onChange={sendPanTilt}
+            />
+          </section>
+        </>
+      )}
 
       <Divider orientation="vertical" />
 

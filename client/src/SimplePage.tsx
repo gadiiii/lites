@@ -3,7 +3,7 @@
  *
  * Touch-optimised performer view served at /simple.
  * Connects to the WebSocket with ?role=simple (no auth token required).
- * Only sends: getState, setBlackout, recallPreset, cuelistGo, flash.
+ * Only sends: getState, setBlackout, recallPreset, cuelistGo, flash, applyScene.
  *
  * The admin configures what appears here via the "Simple Page" tab in the
  * main admin UI.
@@ -92,9 +92,11 @@ export default function SimplePage() {
   }, [connect]);
 
   const handleTile = useCallback((tile: SimpleTile) => {
+    // Transition fade: per-tile override wins, else the page default, else instant
+    const fadeMs = tile.fadeMs ?? config.defaultFadeMs ?? 0;
     switch (tile.type) {
       case 'preset':
-        if (tile.presetId) send({ type: 'recallPreset', presetId: tile.presetId });
+        if (tile.presetId) send({ type: 'recallPreset', presetId: tile.presetId, fadeMs });
         break;
       case 'cuelistGo':
         if (tile.cuelistId) send({ type: 'cuelistGo', cuelistId: tile.cuelistId });
@@ -103,17 +105,17 @@ export default function SimplePage() {
         send({ type: 'setBlackout', active: !blackout });
         break;
       case 'scene':
+        // One applyScene message (performer-whitelisted) — the old per-fixture
+        // setFixture loop was silently FORBIDDEN for simple connections.
         if (tile.sceneValues) {
-          for (const [fixtureId, params] of Object.entries(tile.sceneValues)) {
-            send({ type: 'setFixture', fixtureId, params });
-          }
+          send({ type: 'applyScene', sceneValues: tile.sceneValues, fadeMs });
         }
         break;
       case 'flash':
         // flash is handled via pointer events; onTap is not used for flash
         break;
     }
-  }, [send, blackout]);
+  }, [send, blackout, config.defaultFadeMs]);
 
   const sorted = [...config.tiles].sort((a, b) => a.order - b.order);
 
