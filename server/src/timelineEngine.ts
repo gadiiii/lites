@@ -34,7 +34,10 @@ export class TimelineEngine {
     this.onUpdate = onUpdate;
   }
 
+  /** Load persisted timelines. Clears existing state so re-init (import/undo) can't resurrect deleted entries. */
   init(timelines: Record<string, Timeline>): void {
+    this.timelines.clear();
+    this.playback.clear();
     for (const tl of Object.values(timelines)) {
       this.timelines.set(tl.id, tl);
       this.playback.set(tl.id, { playing: false, startRealMs: 0, startPosMs: 0 });

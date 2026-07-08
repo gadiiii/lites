@@ -32,6 +32,14 @@ export interface FixturePosition {
   y: number;
 }
 
+/** Stage-plot image rendered behind fixtures on the Live stage */
+export interface StageBackground {
+  /** Server URL, e.g. "/api/stage-background/file?v=123" */
+  url: string;
+  /** 0–1 */
+  opacity: number;
+}
+
 // ── Groups ────────────────────────────────────────────────────────────────────
 
 export interface Group {
@@ -125,6 +133,8 @@ export interface SimpleTile {
   cuelistId?: string;                                   // type=cuelistGo
   fixtureIds?: string[];                                // type=flash
   sceneValues?: Record<string, Partial<FixtureParams>>; // type=scene
+  /** Per-tile transition override (ms). undefined = use page defaultFadeMs. */
+  fadeMs?: number;
 }
 
 export interface SimplePageConfig {
@@ -132,6 +142,8 @@ export interface SimplePageConfig {
   /** Number of tile columns in the grid */
   columns: 2 | 3 | 4;
   tiles: SimpleTile[];
+  /** Default transition fade for preset/scene tiles (ms). undefined/0 = instant. */
+  defaultFadeMs?: number;
 }
 
 // ── DMX Output Drivers ────────────────────────────────────────────────────────
@@ -230,6 +242,8 @@ export interface ShowState {
   outputDriverConfig: OutputDriverConfig;
   /** OSC input config (persisted) */
   oscConfig: OscConfig;
+  /** Stage-plot background image (persisted) */
+  stageBackground?: StageBackground | null;
 }
 
 // ── Client → Server messages ──────────────────────────────────────────────────
@@ -328,6 +342,19 @@ export interface SavePresetMsg {
 export interface RecallPresetMsg {
   type: 'recallPreset';
   presetId: string;
+  /** Crossfade duration in ms. 0/undefined = instant. */
+  fadeMs?: number;
+}
+
+/**
+ * Apply a set of fixture param values (a "scene") in one message, optionally
+ * crossfaded. Used by performer scene tiles — allowed for simple connections
+ * because it is scoped to the tile's own stored values.
+ */
+export interface ApplySceneMsg {
+  type: 'applyScene';
+  sceneValues: Record<string, Partial<FixtureParams>>;
+  fadeMs?: number;
 }
 
 export interface DeletePresetMsg {
@@ -586,6 +613,18 @@ export interface ImportShowMsg {
   data: Partial<ShowState>;
 }
 
+// Undo
+export interface UndoMsg {
+  type: 'undo';
+}
+
+// Stage background
+export interface SetStageBackgroundMsg {
+  type: 'setStageBackground';
+  /** null clears the background */
+  background: StageBackground | null;
+}
+
 export type ClientMessage =
   | GetStateMsg
   | SetFixtureMsg
@@ -603,6 +642,7 @@ export type ClientMessage =
   | DeleteGroupMsg
   | SavePresetMsg
   | RecallPresetMsg
+  | ApplySceneMsg
   | DeletePresetMsg
   | RenamePresetMsg
   | UpdatePresetMsg
@@ -641,7 +681,9 @@ export type ClientMessage =
   | TimelineStopMsg
   | TimelineJumpMsg
   | ExportShowMsg
-  | ImportShowMsg;
+  | ImportShowMsg
+  | UndoMsg
+  | SetStageBackgroundMsg;
 
 // ── Server → Client messages ──────────────────────────────────────────────────
 
@@ -738,6 +780,19 @@ export interface ShowExportMsg {
   data: ShowState;
 }
 
+/** Broadcast whenever the undo stack changes */
+export interface UndoUpdateMsg {
+  type: 'undoUpdate';
+  available: boolean;
+  /** Label of the operation that would be undone, e.g. 'delete fixture "Wash 1"' */
+  label: string | null;
+}
+
+export interface StageBackgroundUpdateMsg {
+  type: 'stageBackgroundUpdate';
+  background: StageBackground | null;
+}
+
 export type ServerMessage =
   | StateMsg
   | DmxUpdateMsg
@@ -754,4 +809,6 @@ export type ServerMessage =
   | MidiLearnUpdateMsg
   | OscConfigUpdateMsg
   | TimelinesUpdateMsg
-  | ShowExportMsg;
+  | ShowExportMsg
+  | UndoUpdateMsg
+  | StageBackgroundUpdateMsg;

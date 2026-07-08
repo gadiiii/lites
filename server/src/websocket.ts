@@ -36,11 +36,13 @@ import { DmxEngine } from './dmxEngine.js';
 import { Patch } from './patch.js';
 import { Persistence } from './persistence.js';
 import { EffectsEngine } from './effectsEngine.js';
+import { FadeEngine } from './fadeEngine.js';
 import { CuelistEngine } from './cuelistEngine.js';
 import { TimelineEngine } from './timelineEngine.js';
 import { MidiEngine } from './midi.js';
 import { OscServer } from './osc.js';
 import { Auth } from './auth.js';
+import { UndoManager } from './undo.js';
 import { createOutput } from './output/factory.js';
 
 // ── Zod validation schemas ────────────────────────────────────────────────────
@@ -88,7 +90,8 @@ const ClientMessageSchema = z.discriminatedUnion('type', [
 
   // Presets
   z.object({ type: z.literal('savePreset'), name: z.string().min(1), fixtureIds: z.array(z.string()).optional() }),
-  z.object({ type: z.literal('recallPreset'), presetId: z.string().min(1) }),
+  z.object({ type: z.literal('recallPreset'), presetId: z.string().min(1), fadeMs: z.number().min(0).max(60000).optional() }),
+  z.object({ type: z.literal('applyScene'), sceneValues: z.record(z.record(z.number().min(0).max(255))), fadeMs: z.number().min(0).max(60000).optional() }),
   z.object({ type: z.literal('deletePreset'), presetId: z.string().min(1) }),
   z.object({ type: z.literal('renamePreset'), presetId: z.string().min(1), name: z.string().min(1) }),
   z.object({ type: z.literal('updatePreset'), presetId: z.string().min(1), fixtureIds: z.array(z.string()).optional() }),
@@ -114,7 +117,7 @@ const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('flash'), fixtureIds: z.array(z.string()).min(1), active: z.boolean() }),
 
   // Simple page
-  z.object({ type: z.literal('updateSimplePage'), config: z.object({ title: z.string(), columns: z.union([z.literal(2), z.literal(3), z.literal(4)]), tiles: z.array(z.object({ id: z.string(), type: z.enum(['preset', 'cuelistGo', 'blackout', 'flash', 'scene']), label: z.string(), color: z.string().optional(), order: z.number(), presetId: z.string().optional(), cuelistId: z.string().optional(), fixtureIds: z.array(z.string()).optional(), sceneValues: z.record(z.record(z.number())).optional() })) }) }),
+  z.object({ type: z.literal('updateSimplePage'), config: z.object({ title: z.string(), columns: z.union([z.literal(2), z.literal(3), z.literal(4)]), tiles: z.array(z.object({ id: z.string(), type: z.enum(['preset', 'cuelistGo', 'blackout', 'flash', 'scene']), label: z.string(), color: z.string().optional(), order: z.number(), presetId: z.string().optional(), cuelistId: z.string().optional(), fixtureIds: z.array(z.string()).optional(), sceneValues: z.record(z.record(z.number())).optional(), fadeMs: z.number().min(0).max(60000).optional() })), defaultFadeMs: z.number().min(0).max(60000).optional() }) }),
 
   // Output driver
   z.object({ type: z.literal('setOutputDriver'), config: z.object({ driver: OutputDriverTypeSchema, serialPort: z.string().optional(), artnetIp: z.string().optional(), artnetUniverse: z.number().int().min(0).max(32767).optional(), sacnUniverse: z.number().int().min(1).max(63999).optional() }) }),
@@ -146,12 +149,21 @@ const ClientMessageSchema = z.discriminatedUnion('type', [
   // Export / Import
   z.object({ type: z.literal('exportShow') }),
   z.object({ type: z.literal('importShow'), data: z.record(z.unknown()) }),
+
+  // Undo
+  z.object({ type: z.literal('undo') }),
+
+  // Stage background
+  z.object({
+    type: z.literal('setStageBackground'),
+    background: z.object({ url: z.string().min(1), opacity: z.number().min(0).max(1) }).nullable(),
+  }),
 ]);
 
 // ── WebSocket server ──────────────────────────────────────────────────────────
 
 const SIMPLE_ALLOWED: Set<string> = new Set([
-  'getState', 'setBlackout', 'recallPreset', 'cuelistGo', 'flash',
+  'getState', 'setBlackout', 'recallPreset', 'cuelistGo', 'flash', 'applyScene',
 ]);
 
 export class WsServer {
@@ -160,6 +172,7 @@ export class WsServer {
   private patch: Patch;
   private persistence: Persistence;
   private effectsEngine: EffectsEngine;
+  private fadeEngine: FadeEngine;
   private cuelistEngine: CuelistEngine;
   private timelineEngine: TimelineEngine;
   private midiEngine: MidiEngine;
@@ -169,6 +182,9 @@ export class WsServer {
   private showState: ShowState;
   private clientRoles = new WeakMap<WebSocket, 'admin' | 'simple'>();
   private flashSnapshot: Record<string, number> = {};
+  private undoManager = new UndoManager();
+  /** ~10Hz broadcast of params written by effects/fades/timelines/MIDI/OSC */
+  private liveFlushTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     httpServer: http.Server,
@@ -176,6 +192,7 @@ export class WsServer {
     patch: Patch,
     persistence: Persistence,
     effectsEngine: EffectsEngine,
+    fadeEngine: FadeEngine,
     cuelistEngine: CuelistEngine,
     timelineEngine: TimelineEngine,
     midiEngine: MidiEngine,
@@ -187,6 +204,7 @@ export class WsServer {
     this.patch = patch;
     this.persistence = persistence;
     this.effectsEngine = effectsEngine;
+    this.fadeEngine = fadeEngine;
     this.cuelistEngine = cuelistEngine;
     this.timelineEngine = timelineEngine;
     this.midiEngine = midiEngine;
@@ -212,15 +230,38 @@ export class WsServer {
       this.clientRoles.set(ws, role);
       console.log(`[WS] ${role} client connected. Total: ${this.wss.clients.size}`);
       this.sendToClient(ws, this.buildStateMsg());
+      this.sendToClient(ws, { type: 'undoUpdate', available: this.undoManager.available, label: this.undoManager.peekLabel() });
       ws.on('message', (data) => { this.handleMessage(ws, data.toString()).catch((e) => console.error('[WS] handleMessage error:', e)); });
       ws.on('close', () => console.log(`[WS] Client disconnected. Total: ${this.wss.clients.size}`));
       ws.on('error', (err) => console.error('[WS] Client error:', err.message));
     });
 
+    this.liveFlushTimer = setInterval(() => this.flushLiveValues(), 100);
+
     console.log('[WS] WebSocket server listening on /ws');
   }
 
+  /**
+   * Broadcast params written outside the direct setFixture path (effects,
+   * fades, timelines, MIDI, OSC) so all clients see live output. Drains the
+   * dirty set even with no clients connected to keep it from growing.
+   */
+  private flushLiveValues(): void {
+    const dirty = this.patch.takeDirtyLive();
+    if (!dirty || this.wss.clients.size === 0) return;
+    this.broadcast({
+      type: 'dmxUpdate',
+      fixtures: dirty,
+      blackout: this.engine.isBlackout(),
+      masterDimmer: this.engine.getMasterDimmer(),
+    } as DmxUpdateMsg);
+  }
+
   close(timeoutMs = 1000): Promise<void> {
+    if (this.liveFlushTimer) {
+      clearInterval(this.liveFlushTimer);
+      this.liveFlushTimer = null;
+    }
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         for (const client of this.wss.clients) client.terminate();
@@ -271,10 +312,19 @@ export class WsServer {
     this.broadcast({ type: 'dmxUpdate', fixtures: {}, blackout: this.engine.isBlackout(), masterDimmer: value } as DmxUpdateMsg);
   }
 
-  /** Called by MIDI/OSC engines to recall a preset */
-  recallPresetById(presetId: string): void {
+  /** Called by MIDI/OSC engines (instant) and the recallPreset handler (optionally faded) */
+  recallPresetById(presetId: string, fadeMs = 0): void {
     const preset = this.showState.presets[presetId];
     if (!preset) return;
+
+    if (fadeMs > 0) {
+      // FadeEngine ramps base params each tick; clients watch via the live flush
+      this.fadeEngine.startFade(preset.values, fadeMs);
+      this.syncStateFromPatch();
+      this.persistence.scheduleSave(this.showState);
+      return;
+    }
+
     const changed: Record<string, Partial<FixtureParams>> = {};
     for (const [fixtureId, params] of Object.entries(preset.values)) {
       const merged = this.patch.applyFixtureParams(fixtureId, params);
@@ -283,6 +333,27 @@ export class WsServer {
     this.syncStateFromPatch();
     this.persistence.scheduleSave(this.showState);
     this.broadcast({ type: 'dmxUpdate', fixtures: changed, blackout: this.engine.isBlackout(), masterDimmer: this.engine.getMasterDimmer() } as DmxUpdateMsg);
+  }
+
+  /** Apply a scene (fixture param map), optionally crossfaded. Performer-safe. */
+  private handleApplyScene(sceneValues: Record<string, Partial<FixtureParams>>, fadeMs = 0): void {
+    if (fadeMs > 0) {
+      this.fadeEngine.startFade(sceneValues, fadeMs);
+      this.syncStateFromPatch();
+      this.persistence.scheduleSave(this.showState);
+      return;
+    }
+
+    const changed: Record<string, Partial<FixtureParams>> = {};
+    for (const [fixtureId, params] of Object.entries(sceneValues)) {
+      const merged = this.patch.applyFixtureParams(fixtureId, params);
+      if (merged) changed[fixtureId] = merged;
+    }
+    this.syncStateFromPatch();
+    this.persistence.scheduleSave(this.showState);
+    if (Object.keys(changed).length > 0) {
+      this.broadcast({ type: 'dmxUpdate', fixtures: changed, blackout: this.engine.isBlackout(), masterDimmer: this.engine.getMasterDimmer() } as DmxUpdateMsg);
+    }
   }
 
   /** Toggle blackout (called by MIDI/OSC) */
@@ -380,8 +451,10 @@ export class WsServer {
         break;
       }
       case 'deleteFixture': {
-        const ok = this.patch.deleteFixture(msg.fixtureId);
-        if (!ok) { this.sendError(ws, 'NOT_FOUND', 'Fixture not found'); break; }
+        const fx = this.patch.getFixture(msg.fixtureId);
+        if (!fx) { this.sendError(ws, 'NOT_FOUND', 'Fixture not found'); break; }
+        this.snapshotUndo(`delete fixture "${fx.name}"`);
+        this.patch.deleteFixture(msg.fixtureId);
         this.syncStateFromPatch();
         this.syncGroups();
         this.persistence.scheduleSave(this.showState);
@@ -405,8 +478,9 @@ export class WsServer {
         break;
       }
       case 'deleteProfile': {
+        this.snapshotUndo('delete profile');
         const res2 = this.patch.deleteProfile(msg.profileId);
-        if (!res2.success) { this.sendError(ws, 'CONFLICT', res2.reason ?? 'Cannot delete'); break; }
+        if (!res2.success) { this.rollbackUndoSnapshot(); this.sendError(ws, 'CONFLICT', res2.reason ?? 'Cannot delete'); break; }
         this.syncStateFromPatch();
         this.persistence.scheduleSave(this.showState);
         this.broadcastPatchUpdate();
@@ -430,8 +504,9 @@ export class WsServer {
         break;
       }
       case 'deleteGroup': {
+        this.snapshotUndo('delete group');
         const ok2 = this.patch.deleteGroup(msg.groupId);
-        if (!ok2) { this.sendError(ws, 'NOT_FOUND', 'Group not found'); break; }
+        if (!ok2) { this.rollbackUndoSnapshot(); this.sendError(ws, 'NOT_FOUND', 'Group not found'); break; }
         this.syncGroups();
         this.persistence.scheduleSave(this.showState);
         this.broadcastGroupsUpdate();
@@ -453,10 +528,17 @@ export class WsServer {
         break;
       }
       case 'recallPreset': {
-        this.recallPresetById(msg.presetId);
+        this.recallPresetById(msg.presetId, msg.fadeMs ?? 0);
+        break;
+      }
+      case 'applyScene': {
+        this.handleApplyScene(msg.sceneValues as Record<string, Partial<FixtureParams>>, msg.fadeMs ?? 0);
         break;
       }
       case 'deletePreset': {
+        const doomed = this.showState.presets[msg.presetId];
+        if (!doomed) { this.sendError(ws, 'NOT_FOUND', 'Preset not found'); break; }
+        this.snapshotUndo(`delete preset "${doomed.name}"`);
         const presets = { ...this.showState.presets };
         delete presets[msg.presetId];
         this.showState = { ...this.showState, presets };
@@ -467,6 +549,7 @@ export class WsServer {
       case 'renamePreset': {
         const preset = this.showState.presets[msg.presetId];
         if (!preset) { this.sendError(ws, 'NOT_FOUND', 'Preset not found'); break; }
+        this.snapshotUndo(`rename preset "${preset.name}"`);
         this.showState = { ...this.showState, presets: { ...this.showState.presets, [msg.presetId]: { ...preset, name: msg.name } } };
         this.persistence.scheduleSave(this.showState);
         this.broadcast({ type: 'presetsUpdate', presets: this.showState.presets } as PresetsUpdateMsg);
@@ -475,6 +558,7 @@ export class WsServer {
       case 'updatePreset': {
         const preset = this.showState.presets[msg.presetId];
         if (!preset) { this.sendError(ws, 'NOT_FOUND', 'Preset not found'); break; }
+        this.snapshotUndo(`overwrite preset "${preset.name}"`);
         const scope = (msg.fixtureIds && msg.fixtureIds.length > 0) ? msg.fixtureIds : Object.keys(preset.values);
         const newValues: Record<string, Partial<FixtureParams>> = {};
         for (const id of scope) {
@@ -505,7 +589,8 @@ export class WsServer {
         break;
       }
       case 'removeEffect': {
-        this.effectsEngine.removeInstance(msg.instanceId);
+        this.snapshotUndo('remove effect');
+        if (!this.effectsEngine.removeInstance(msg.instanceId)) { this.rollbackUndoSnapshot(); break; }
         this.syncEffectInstances();
         this.persistence.scheduleSave(this.showState);
         this.broadcast({ type: 'effectsUpdate', effectInstances: this.effectsEngine.getInstances() } as EffectsUpdateMsg);
@@ -522,7 +607,11 @@ export class WsServer {
 
       // ── Cuelists ───────────────────────────────────────────────────────────
       case 'addCuelist': this.cuelistEngine.addCuelist(msg.name); this.syncCuelists(); this.persistence.scheduleSave(this.showState); this.broadcastCuelistUpdate(); break;
-      case 'deleteCuelist': this.cuelistEngine.deleteCuelist(msg.cuelistId); this.syncCuelists(); this.persistence.scheduleSave(this.showState); this.broadcastCuelistUpdate(); break;
+      case 'deleteCuelist': {
+        this.snapshotUndo('delete cuelist');
+        if (!this.cuelistEngine.deleteCuelist(msg.cuelistId)) { this.rollbackUndoSnapshot(); break; }
+        this.syncCuelists(); this.persistence.scheduleSave(this.showState); this.broadcastCuelistUpdate(); break;
+      }
       case 'recordCue': {
         const cue = this.cuelistEngine.recordCue(msg.cuelistId, msg.label, msg.fadeIn, msg.fadeOut, msg.followMode, msg.followTime, msg.cueId);
         if (!cue) { this.sendError(ws, 'NOT_FOUND', 'Cuelist not found'); break; }
@@ -533,7 +622,11 @@ export class WsServer {
         if (!cue) { this.sendError(ws, 'NOT_FOUND', 'Cue not found'); break; }
         this.syncCuelists(); this.persistence.scheduleSave(this.showState); this.broadcastCuelistUpdate(); break;
       }
-      case 'deleteCue': this.cuelistEngine.deleteCue(msg.cuelistId, msg.cueId); this.syncCuelists(); this.persistence.scheduleSave(this.showState); this.broadcastCuelistUpdate(); break;
+      case 'deleteCue': {
+        this.snapshotUndo('delete cue');
+        if (!this.cuelistEngine.deleteCue(msg.cuelistId, msg.cueId)) { this.rollbackUndoSnapshot(); break; }
+        this.syncCuelists(); this.persistence.scheduleSave(this.showState); this.broadcastCuelistUpdate(); break;
+      }
       case 'cuelistGo': this.cuelistEngine.go(msg.cuelistId); break;
       case 'cuelistBack': this.cuelistEngine.back(msg.cuelistId); break;
       case 'cuelistStop': this.cuelistEngine.stop(msg.cuelistId); break;
@@ -584,7 +677,8 @@ export class WsServer {
         break;
       }
       case 'deleteMidiMapping': {
-        this.midiEngine.deleteMapping(msg.mappingId);
+        this.snapshotUndo('delete MIDI mapping');
+        if (!this.midiEngine.deleteMapping(msg.mappingId)) { this.rollbackUndoSnapshot(); break; }
         this.showState = { ...this.showState, midiMappings: this.midiEngine.getMappings() };
         this.persistence.scheduleSave(this.showState);
         this.broadcast({ type: 'midiMappingsUpdate', mappings: this.midiEngine.getMappings() });
@@ -616,7 +710,8 @@ export class WsServer {
         break;
       }
       case 'deleteTimeline': {
-        this.timelineEngine.deleteTimeline(msg.timelineId);
+        this.snapshotUndo('delete timeline');
+        if (!this.timelineEngine.deleteTimeline(msg.timelineId)) { this.rollbackUndoSnapshot(); break; }
         this.syncTimelines();
         this.persistence.scheduleSave(this.showState);
         this.broadcastTimelinesUpdate();
@@ -647,7 +742,8 @@ export class WsServer {
         break;
       }
       case 'deleteTimelineEvent': {
-        this.timelineEngine.deleteEvent(msg.timelineId, msg.eventId);
+        this.snapshotUndo('delete timeline event');
+        if (!this.timelineEngine.deleteEvent(msg.timelineId, msg.eventId)) { this.rollbackUndoSnapshot(); break; }
         this.syncTimelines();
         this.persistence.scheduleSave(this.showState);
         this.broadcastTimelinesUpdate();
@@ -662,9 +758,28 @@ export class WsServer {
         this.sendToClient(ws, { type: 'showExport', data: this.buildFullState() });
         break;
       case 'importShow': {
+        this.snapshotUndo('import show');
         const imported = msg.data as Partial<ShowState>;
         await this.handleImportShow(imported);
         this.sendToClient(ws, this.buildStateMsg());
+        break;
+      }
+
+      // ── Undo ───────────────────────────────────────────────────────────────
+      case 'undo': {
+        const entry = this.undoManager.pop();
+        if (!entry) { this.sendError(ws, 'NOT_FOUND', 'Nothing to undo'); break; }
+        this.restoreState(entry.state);
+        this.broadcast(this.buildStateMsg());
+        this.broadcastUndoUpdate();
+        break;
+      }
+
+      // ── Stage background ───────────────────────────────────────────────────
+      case 'setStageBackground': {
+        this.showState = { ...this.showState, stageBackground: msg.background };
+        this.persistence.scheduleSave(this.showState);
+        this.broadcast({ type: 'stageBackgroundUpdate', background: msg.background });
         break;
       }
     }
@@ -730,6 +845,50 @@ export class WsServer {
     }
   }
 
+  // ── Undo ──────────────────────────────────────────────────────────────────
+
+  /** Snapshot the current state as the point to return to when undoing `label`. */
+  private snapshotUndo(label: string): void {
+    this.undoManager.push(label, this.buildFullState());
+    this.broadcastUndoUpdate();
+  }
+
+  /**
+   * Discard the snapshot just pushed — used when a fused check-and-mutate
+   * call reports failure after the snapshot was already taken.
+   */
+  private rollbackUndoSnapshot(): void {
+    this.undoManager.pop();
+    this.broadcastUndoUpdate();
+  }
+
+  private broadcastUndoUpdate(): void {
+    this.broadcast({ type: 'undoUpdate', available: this.undoManager.available, label: this.undoManager.peekLabel() });
+  }
+
+  /**
+   * Replace the live show with a snapshot. Mirrors handleImportShow, but keeps
+   * the CURRENT blackout/master-dimmer — those are live output state, not data.
+   */
+  private restoreState(snapshot: ShowState): void {
+    const newState: ShowState = {
+      ...snapshot,
+      blackout: this.engine.isBlackout(),
+      masterDimmer: this.engine.getMasterDimmer(),
+      effectTemplates: [],
+      cuelistPlayback: {},
+      timelinePlayback: {},
+      schemaVersion: 2,
+    };
+    this.showState = newState;
+    this.patch.init(newState);
+    this.effectsEngine.init(newState.effectInstances ?? []);
+    this.cuelistEngine.init(newState.cuelists ?? {});
+    this.timelineEngine.init(newState.timelines ?? {});
+    this.midiEngine.setMappings(newState.midiMappings ?? []);
+    this.persistence.scheduleSave(newState);
+  }
+
   private async handleImportShow(imported: Partial<ShowState>): Promise<void> {
     // Re-init patch from imported data
     const newState: ShowState = {
@@ -746,6 +905,7 @@ export class WsServer {
     this.effectsEngine.init(newState.effectInstances ?? []);
     this.cuelistEngine.init(newState.cuelists ?? {});
     this.timelineEngine.init(newState.timelines ?? {});
+    this.midiEngine.setMappings(newState.midiMappings ?? []);
     this.persistence.scheduleSave(newState);
   }
 

@@ -42,8 +42,13 @@ export class CuelistEngine {
     this.onUpdate = onUpdate;
   }
 
-  /** Load persisted cuelists on startup */
+  /** Load persisted cuelists. Clears existing state so re-init (import/undo) can't resurrect deleted entries. */
   init(cuelists: Record<string, Cuelist>): void {
+    for (const pb of this.playback.values()) {
+      if (pb.followTimer) clearTimeout(pb.followTimer);
+    }
+    this.cuelists.clear();
+    this.playback.clear();
     for (const cl of Object.values(cuelists)) {
       this.cuelists.set(cl.id, cl);
       this.playback.set(cl.id, { cueIndex: -1, fading: null, followTimer: null });

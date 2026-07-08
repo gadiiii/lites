@@ -63,6 +63,7 @@ const DEFAULT_SHOW: ShowState = {
   timelinePlayback: {}, // not persisted
   outputDriverConfig: DEFAULT_OUTPUT_DRIVER,
   oscConfig: DEFAULT_OSC_CONFIG,
+  stageBackground: null,
 };
 
 export class Persistence {
@@ -100,6 +101,7 @@ export class Persistence {
         timelines: parsed.timelines ?? {},
         outputDriverConfig: parsed.outputDriverConfig ?? DEFAULT_OUTPUT_DRIVER,
         oscConfig: parsed.oscConfig ?? DEFAULT_OSC_CONFIG,
+        stageBackground: parsed.stageBackground ?? null,
       };
 
       console.log(`[Persistence] Loaded show from "${this.filePath}" (schema v${parsed.schemaVersion ?? 1}).`);

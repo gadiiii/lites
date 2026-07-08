@@ -32,6 +32,7 @@ import { DmxEngine } from './dmxEngine.js';
 import { Patch } from './patch.js';
 import { Persistence } from './persistence.js';
 import { EffectsEngine } from './effectsEngine.js';
+import { FadeEngine } from './fadeEngine.js';
 import { CuelistEngine } from './cuelistEngine.js';
 import { TimelineEngine } from './timelineEngine.js';
 import { MidiEngine } from './midi.js';
@@ -89,6 +90,45 @@ function readBody(req: http.IncomingMessage): Promise<string> {
   });
 }
 
+/** Read a raw binary request body, rejecting when it exceeds maxBytes. */
+function readBodyBuffer(req: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on('data', (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        req.destroy();
+        reject(new Error('Body too large'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+/** Stage-background upload types. One file on disk, overwritten per upload. */
+const STAGE_BG_MIME: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/webp': '.webp',
+};
+
+function stageBgPathFor(ext: string): string {
+  return path.join(path.dirname(config.showFilePath), `stage-bg${ext}`);
+}
+
+/** Find whichever stage-bg file currently exists (any allowed extension). */
+function findStageBgFile(): { filePath: string; mime: string } | null {
+  for (const [mime, ext] of Object.entries(STAGE_BG_MIME)) {
+    const p = stageBgPathFor(ext);
+    if (fs.existsSync(p)) return { filePath: p, mime };
+  }
+  return null;
+}
+
 // ── startServer ───────────────────────────────────────────────────────────────
 
 export interface ServerInstance {
@@ -134,6 +174,11 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
   const patch = new Patch(engine);
   patch.init(showState);
   engine.setMasterDimmer(showState.masterDimmer ?? 255);
+
+  // ── 5b. Init fade engine (preset/scene crossfades) ───────────────────────────
+  // Registered before effects so active effects overlay on top of fades.
+  const fadeEngine = new FadeEngine(patch);
+  engine.registerTickProcessor((now) => fadeEngine.tick(now));
 
   // ── 6. Init effects engine ───────────────────────────────────────────────────
   const effectsEngine = new EffectsEngine(patch);
@@ -284,6 +329,37 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
       return;
     }
 
+    if (req.method === 'POST' && pathname === '/api/stage-background') {
+      // Requires admin auth when auth is enabled
+      if (auth.enabled) {
+        const token = (req.headers['authorization'] ?? '').replace('Bearer ', '');
+        if (!auth.isValid(token)) { sendJson(res, 401, { error: 'Unauthorized' }); return; }
+      }
+      const contentType = req.headers['content-type'] ?? '';
+      const ext = STAGE_BG_MIME[contentType];
+      if (!ext) { sendJson(res, 415, { error: 'Use image/png, image/jpeg, or image/webp' }); return; }
+      try {
+        const body = await readBodyBuffer(req, 10 * 1024 * 1024);
+        // Remove any previous background with a different extension first
+        const existing = findStageBgFile();
+        if (existing && existing.filePath !== stageBgPathFor(ext)) fs.unlinkSync(existing.filePath);
+        fs.mkdirSync(path.dirname(stageBgPathFor(ext)), { recursive: true });
+        fs.writeFileSync(stageBgPathFor(ext), body);
+        sendJson(res, 200, { url: `/api/stage-background/file?v=${Date.now()}` });
+      } catch (e) {
+        sendJson(res, 413, { error: (e as Error).message });
+      }
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/stage-background/file') {
+      const bg = findStageBgFile();
+      if (!bg) { sendJson(res, 404, { error: 'No stage background uploaded' }); return; }
+      res.writeHead(200, { 'Content-Type': bg.mime, 'Cache-Control': 'no-cache' });
+      fs.createReadStream(bg.filePath).pipe(res);
+      return;
+    }
+
     if (req.method === 'GET' && pathname === '/api/ofl/fixture') {
       const key = url.searchParams.get('key') ?? '';
       if (!key) { sendJson(res, 400, { error: 'Missing key' }); return; }
@@ -343,7 +419,7 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
   // ── 12. WebSocket server ──────────────────────────────────────────────────────
   wsServer = new WsServer(
     httpServer, engine, patch, persistence,
-    effectsEngine, cuelistEngine, timelineEngine, midiEngine, oscServer,
+    effectsEngine, fadeEngine, cuelistEngine, timelineEngine, midiEngine, oscServer,
     showState, auth
   );
 

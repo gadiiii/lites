@@ -26,6 +26,7 @@ export type {
   TimelineEvent,
   Timeline,
   TimelinePlayback,
+  StageBackground,
   ClientMessage,
   ServerMessage,
   SetFixtureMsg,
@@ -48,4 +49,6 @@ export type {
   ShowExportMsg,
   FlashMsg,
   UpdateSimplePageMsg,
+  UndoUpdateMsg,
+  StageBackgroundUpdateMsg,
 } from '@lites/shared';

@@ -58,6 +58,11 @@ export class MidiEngine {
     this.onLearnUpdate = onLearnUpdate;
   }
 
+  /** Replace all mappings (used when restoring show state via import/undo) */
+  setMappings(mappings: MidiMapping[]): void {
+    this.mappings = [...mappings];
+  }
+
   registerPresetCallback(fn: (presetId: string) => void): void {
     this.presetCallback = fn;
   }

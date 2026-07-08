@@ -31,6 +31,14 @@ export class Patch {
   private fixtureParams: Record<string, FixtureParams> = {};
   private groups: Record<string, Group> = {};
 
+  /**
+   * Params written since the last takeDirtyLive() — the WS server flushes
+   * these to clients at ~10Hz so effect/fade/timeline output is visible live.
+   * Last write per fixture+param wins within a flush window.
+   */
+  private dirtyLive: Record<string, Record<string, number>> = {};
+  private dirtyLiveCount = 0;
+
   private engine: DmxEngine;
 
   constructor(engine: DmxEngine) {
@@ -38,6 +46,9 @@ export class Patch {
   }
 
   init(state: ShowState): void {
+    // Zero the universe first — a re-init (import/undo) may have fewer fixtures
+    // than before, and stale channels would otherwise stay lit.
+    this.engine.clearUniverse();
     this.profiles = { ...state.profiles };
     this.fixtures = { ...state.fixtures };
     this.fixtureParams = JSON.parse(JSON.stringify(state.fixtureParams));
@@ -107,6 +118,9 @@ export class Patch {
     this.fixtureParams[fixtureId] = merged;
 
     this.engine.writeFixture(fixture, profile, merged);
+    for (const key of Object.keys(params)) {
+      this.markDirty(fixtureId, key, merged[key]);
+    }
     return merged;
   }
 
@@ -123,6 +137,7 @@ export class Patch {
     if (offset === undefined) return;
     const channelIndex = fixture.address - 1 + offset;
     this.engine.writeRaw(channelIndex, value);
+    this.markDirty(fixtureId, paramName, Math.max(0, Math.min(255, Math.round(value))));
   }
 
   /**
@@ -140,6 +155,30 @@ export class Patch {
     if (offset === undefined) return;
     const channelIndex = fixture.address - 1 + offset;
     this.engine.writeRaw(channelIndex, value);
+    // Broadcast the restored base value so clients converge after an effect stops
+    this.markDirty(fixtureId, paramName, value);
+  }
+
+  private markDirty(fixtureId: string, param: string, value: number): void {
+    let entry = this.dirtyLive[fixtureId];
+    if (!entry) {
+      entry = {};
+      this.dirtyLive[fixtureId] = entry;
+    }
+    entry[param] = value;
+    this.dirtyLiveCount++;
+  }
+
+  /**
+   * Swap out and return all params written since the last call, or null when
+   * nothing changed. Called by the WS server's live flush loop (~10Hz).
+   */
+  takeDirtyLive(): Record<string, Partial<FixtureParams>> | null {
+    if (this.dirtyLiveCount === 0) return null;
+    const dirty = this.dirtyLive;
+    this.dirtyLive = {};
+    this.dirtyLiveCount = 0;
+    return dirty;
   }
 
   // ── CRUD: Fixtures ─────────────────────────────────────────────────────────

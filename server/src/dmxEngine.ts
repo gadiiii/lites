@@ -117,6 +117,11 @@ export class DmxEngine {
     }
   }
 
+  /** Zero the whole universe buffer (used before rehydrating from a restored show state) */
+  clearUniverse(): void {
+    this.universe.fill(0);
+  }
+
   /** Write a single channel value directly to the universe buffer */
   writeRaw(channelIndex: number, value: number): void {
     if (channelIndex >= 0 && channelIndex < DMX_CHANNELS) {

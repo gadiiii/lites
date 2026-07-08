@@ -167,8 +167,9 @@ export class EffectsEngine {
     }
   }
 
-  /** Load persisted instances on startup */
+  /** Load persisted instances. Clears existing state so re-init (import/undo) can't resurrect deleted entries. */
   init(instances: EffectInstance[]): void {
+    this.instances.clear();
     for (const inst of instances) {
       this.instances.set(inst.id, inst);
     }
