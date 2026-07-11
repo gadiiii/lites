@@ -5,10 +5,12 @@
  * Three sections: Dimmer | Channel faders (R/G/B/…) | Fixture Info
  */
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { T } from '../theme.js';
+import { Badge, Label, Divider } from '../ui.js';
 import { useShowStore } from '../store/useShowStore.js';
 import DimmerSlider from './DimmerSlider.js';
+import XYPad from './XYPad.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
 import type { FixtureParams } from '../types.js';
 
@@ -97,25 +99,6 @@ function hexToRgb(hex: string): { red: number; green: number; blue: number } {
 
 const RGB_NAMES = new Set(['red', 'green', 'blue']);
 
-// ── Style constants ──────────────────────────────────────────────────────────
-
-const SECTION_LABEL: React.CSSProperties = {
-  fontFamily: T.mono,
-  fontSize: 9,
-  fontWeight: 600,
-  letterSpacing: '0.18em',
-  color: T.dim,
-  textTransform: 'uppercase',
-  marginBottom: 10,
-  display: 'block',
-};
-
-const DIVIDER: React.CSSProperties = {
-  width: 1,
-  background: T.border,
-  alignSelf: 'stretch',
-  flexShrink: 0,
-};
 
 export default function BottomPanel({ ws }: Props) {
   const selectedIds = useShowStore((s) => s.selectedFixtureIds);
@@ -146,12 +129,37 @@ export default function BottomPanel({ ws }: Props) {
   const hasFixture = selectedIds.length > 0 && !!fixture;
   const multiSelect = selectedIds.length > 1;
 
+  // Moving-head support: profiles with both pan and tilt get an XY pad,
+  // and those two channels are pulled out of the generic sliders.
+  const hasPanTilt = !!profile
+    && profile.params['pan'] !== undefined
+    && profile.params['tilt'] !== undefined;
+
   // All non-dimmer channels from this fixture's profile, sorted by DMX offset
-  const channelParams: [string, number][] = profile
+  const channelParams: [string, number][] = (profile
     ? Object.entries(profile.params)
         .filter(([name]) => name !== 'dimmer')
         .sort(([, a], [, b]) => a - b)
-    : [['red', 1], ['green', 2], ['blue', 3]];
+    : [['red', 1], ['green', 2], ['blue', 3]] as [string, number][])
+    .filter(([name]) => !(hasPanTilt && (name === 'pan' || name === 'tilt')));
+
+  // rAF-gated pan/tilt sender — one setFixture per selected fixture per frame.
+  // (ws.throttledSend has a single pending slot, so a multi-select loop
+  // through it would drop all but the last fixture.)
+  const xyPending = useRef<{ pan: number; tilt: number } | null>(null);
+  const xyRafQueued = useRef(false);
+  const sendPanTilt = useCallback((pan: number, tilt: number) => {
+    xyPending.current = { pan, tilt };
+    if (xyRafQueued.current) return;
+    xyRafQueued.current = true;
+    requestAnimationFrame(() => {
+      xyRafQueued.current = false;
+      if (xyPending.current) {
+        sendParams({ pan: xyPending.current.pan, tilt: xyPending.current.tilt });
+        xyPending.current = null;
+      }
+    });
+  }, [sendParams]);
 
   // Whether the profile has all three RGB channels (needed for the wheel toggle)
   const hasRgb = RGB_NAMES.size > 0 && ['red', 'green', 'blue'].every(
@@ -193,7 +201,7 @@ export default function BottomPanel({ ws }: Props) {
           pointerEvents: hasFixture ? 'auto' : 'none',
         }}
       >
-        <span style={SECTION_LABEL}>Dimmer</span>
+        <Label style={{ marginBottom: 10 }}>Dimmer</Label>
         <div style={{ flex: 1, width: '100%', display: 'flex', alignItems: 'stretch' }}>
           <DimmerSlider
             orientation="vertical"
@@ -203,7 +211,7 @@ export default function BottomPanel({ ws }: Props) {
         </div>
       </section>
 
-      <div style={DIVIDER} />
+      <Divider orientation="vertical" />
 
       {/* ── Section B: Channel faders / colour wheel ──────────────────────── */}
       <section
@@ -219,7 +227,7 @@ export default function BottomPanel({ ws }: Props) {
       >
         {/* Section header with optional view toggle */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-          <span style={{ ...SECTION_LABEL, marginBottom: 0 }}>Channels</span>
+          <Label style={{ marginBottom: 0 }}>Channels</Label>
           {hasFixture && hasRgb && (
             <div style={{ display: 'flex', gap: 2, marginLeft: 'auto' }}>
               <ViewToggleBtn
@@ -334,7 +342,31 @@ export default function BottomPanel({ ws }: Props) {
         )}
       </section>
 
-      <div style={DIVIDER} />
+      {/* ── Section B2: Pan/tilt XY pad (moving heads only) ───────────────── */}
+      {hasPanTilt && (
+        <>
+          <Divider orientation="vertical" />
+          <section
+            style={{
+              flex: '0 0 auto',
+              padding: '10px 14px',
+              display: 'flex',
+              flexDirection: 'column',
+              opacity: hasFixture ? 1 : 0.3,
+              pointerEvents: hasFixture ? 'auto' : 'none',
+            }}
+          >
+            <Label style={{ marginBottom: 10 }}>Position</Label>
+            <XYPad
+              pan={(p as unknown as Record<string, number>)['pan'] ?? 0}
+              tilt={(p as unknown as Record<string, number>)['tilt'] ?? 0}
+              onChange={sendPanTilt}
+            />
+          </section>
+        </>
+      )}
+
+      <Divider orientation="vertical" />
 
       {/* ── Section C: Fixture info ───────────────────────────────────────── */}
       <section
@@ -381,30 +413,23 @@ export default function BottomPanel({ ws }: Props) {
             <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
               {!multiSelect && <Badge>{`ch ${fixture.address}–${fixture.address + (profile?.channelCount ?? 1) - 1}`}</Badge>}
               {!multiSelect && <Badge>{profile?.name ?? fixture.profileId}</Badge>}
-              {multiSelect && <Badge>{selectedIds.length} fixtures — Shift+click to adjust</Badge>}
+              {multiSelect && <Badge variant="accent">{selectedIds.length} fixtures — Shift+click to adjust</Badge>}
             </div>
 
             {/* Quick action buttons */}
             <div style={{ display: 'flex', gap: 8 }}>
+              <QuickButton label="Full White" accent={T.accent} onClick={() => sendParams({ dimmer: 255, red: 255, green: 255, blue: 255 })} />
+              <QuickButton label="Off" accent={T.muted} onClick={() => sendParams({ dimmer: 0 })} />
               <QuickButton
-                label="Full White"
-                accent={T.accent}
-                onClick={() => sendParams({ dimmer: 255, red: 255, green: 255, blue: 255 })}
-              />
-              <QuickButton
-                label="Off"
-                accent={T.muted}
-                onClick={() => sendParams({ dimmer: 0 })}
-              />
-              <FlashButton
-                onPointerDown={() => {
+                label="⚡ Flash"
+                accent="#ffd54f"
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
                   if (selectedIds.length === 0) return;
                   ws.send({ type: 'flash', fixtureIds: selectedIds, active: true });
                 }}
-                onPointerUp={() => {
-                  if (selectedIds.length === 0) return;
-                  ws.send({ type: 'flash', fixtureIds: selectedIds, active: false });
-                }}
+                onPointerUp={() => { if (selectedIds.length === 0) return; ws.send({ type: 'flash', fixtureIds: selectedIds, active: false }); }}
+                onPointerLeave={() => { if (selectedIds.length === 0) return; ws.send({ type: 'flash', fixtureIds: selectedIds, active: false }); }}
               />
             </div>
           </>
@@ -455,28 +480,22 @@ function ViewToggleBtn({
   );
 }
 
-function Badge({ children }: { children: React.ReactNode }) {
-  return (
-    <span
-      style={{
-        fontFamily: T.mono,
-        fontSize: 10,
-        color: T.muted,
-        background: T.surface2,
-        border: `1px solid ${T.border}`,
-        borderRadius: T.radiusSm,
-        padding: '2px 7px',
-      }}
-    >
-      {children}
-    </span>
-  );
-}
-
-function QuickButton({ label, accent, onClick }: { label: string; accent: string; onClick: () => void }) {
+function QuickButton({
+  label, accent, onClick, onPointerDown, onPointerUp, onPointerLeave,
+}: {
+  label: string;
+  accent: string;
+  onClick?: () => void;
+  onPointerDown?: (e: React.PointerEvent<HTMLButtonElement>) => void;
+  onPointerUp?: () => void;
+  onPointerLeave?: () => void;
+}) {
   return (
     <button
       onClick={onClick}
+      onPointerDown={onPointerDown}
+      onPointerUp={onPointerUp}
+      onPointerLeave={onPointerLeave}
       style={{
         padding: '5px 14px',
         background: 'transparent',
@@ -488,34 +507,11 @@ function QuickButton({ label, accent, onClick }: { label: string; accent: string
         fontWeight: 600,
         cursor: 'pointer',
         transition: 'border-color 0.1s',
-      }}
-    >
-      {label}
-    </button>
-  );
-}
-
-function FlashButton({ onPointerDown, onPointerUp }: { onPointerDown: () => void; onPointerUp: () => void }) {
-  return (
-    <button
-      onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); onPointerDown(); }}
-      onPointerUp={onPointerUp}
-      onPointerLeave={onPointerUp}
-      style={{
-        padding: '5px 14px',
-        background: 'transparent',
-        border: `1px solid ${T.border2}`,
-        borderRadius: T.radiusSm,
-        color: '#ffd54f',
-        fontFamily: T.mono,
-        fontSize: 11,
-        fontWeight: 600,
-        cursor: 'pointer',
         userSelect: 'none',
         WebkitUserSelect: 'none',
       }}
     >
-      ⚡ Flash
+      {label}
     </button>
   );
 }

@@ -15,13 +15,30 @@ import type {
   FixtureDef,
   FixtureParams,
   FixturePosition,
+  Group,
+  MidiMapping,
+  OscConfig,
+  OutputDriverConfig,
   Preset,
   Profile,
   ShowState,
   SimplePageConfig,
+  StageBackground,
+  Timeline,
+  TimelinePlayback,
   DmxUpdateMsg,
   PatchUpdateMsg,
 } from '../types.js';
+
+export type ToastKind = 'error' | 'success' | 'info';
+
+export interface Toast {
+  id: number;
+  kind: ToastKind;
+  text: string;
+}
+
+let nextToastId = 1;
 
 interface ShowStore {
   // ── Data ──────────────────────────────────────────────────────────────────
@@ -37,11 +54,29 @@ interface ShowStore {
   cuelists: Record<string, Cuelist>;
   cuelistPlayback: Record<string, CuelistPlayback>;
   simplePageConfig: SimplePageConfig;
+  groups: Record<string, Group>;
+  midiMappings: MidiMapping[];
+  midiPorts: string[];
+  activeMidiPort: string | null;
+  midiLearnMappingId: string | null;
+  oscConfig: OscConfig;
+  outputDriverConfig: OutputDriverConfig;
+  outputDriverStatus: 'connected' | 'error' | 'disconnected';
+  timelines: Record<string, Timeline>;
+  timelinePlayback: Record<string, TimelinePlayback>;
+
+  stageBackground: StageBackground | null;
+  undoAvailable: boolean;
+  undoLabel: string | null;
 
   // ── UI state ──────────────────────────────────────────────────────────────
   /** Ordered array of selected fixture IDs. First element is the "primary" (shown in BottomPanel). */
   selectedFixtureIds: string[];
+  /** Selected group ID (clicking a group name selects all its fixtures). */
+  selectedGroupId: string | null;
   connected: boolean;
+  /** Transient notification queue (capped at 5, newest last) */
+  toasts: Toast[];
 
   // ── Actions ───────────────────────────────────────────────────────────────
 
@@ -63,13 +98,46 @@ interface ShowStore {
   /** Cuelist or playback changed */
   applyCuelistsUpdate: (cuelists: Record<string, Cuelist>, playback: Record<string, CuelistPlayback>) => void;
 
-  /** Simple page config changed (admin save or server broadcast) */
+  /** Simple page config changed */
   applySimplePageUpdate: (config: SimplePageConfig) => void;
+
+  /** Groups changed */
+  applyGroupsUpdate: (groups: Record<string, Group>) => void;
+
+  /** MIDI mappings changed */
+  applyMidiMappingsUpdate: (mappings: MidiMapping[]) => void;
+
+  /** MIDI ports list updated */
+  applyMidiPortsUpdate: (ports: string[], activePort: string | null) => void;
+
+  /** MIDI learn state changed */
+  applyMidiLearnUpdate: (mappingId: string | null) => void;
+
+  /** OSC config changed */
+  applyOscConfigUpdate: (config: OscConfig) => void;
+
+  /** Output driver config changed */
+  applyOutputDriverUpdate: (config: OutputDriverConfig, status: 'connected' | 'error' | 'disconnected') => void;
+
+  /** Timelines and playback changed */
+  applyTimelinesUpdate: (timelines: Record<string, Timeline>, playback: Record<string, TimelinePlayback>) => void;
+
+  /** Undo stack availability changed */
+  applyUndoUpdate: (available: boolean, label: string | null) => void;
+
+  /** Stage background image changed */
+  applyStageBackgroundUpdate: (background: StageBackground | null) => void;
+
+  /** Queue a transient notification (capped at 5; identical consecutive texts are deduped) */
+  addToast: (kind: ToastKind, text: string) => void;
+  dismissToast: (id: number) => void;
 
   /** Select exactly one fixture (or none). Replaces any existing selection. */
   setSelectedFixture: (id: string | null) => void;
   /** Add/remove a fixture from the selection without clearing others (Shift+click). */
   toggleFixtureSelection: (id: string) => void;
+  /** Select a group — sets selectedGroupId and selects all its fixtures. */
+  selectGroup: (groupId: string | null) => void;
 
   /**
    * Optimistic update: apply locally before server confirms.
@@ -85,7 +153,7 @@ interface ShowStore {
   setMasterDimmer: (v: number) => void;
 }
 
-export const useShowStore = create<ShowStore>((set) => ({
+export const useShowStore = create<ShowStore>((set, get) => ({
   profiles: {},
   fixtures: {},
   fixtureParams: {},
@@ -98,8 +166,23 @@ export const useShowStore = create<ShowStore>((set) => ({
   cuelists: {},
   cuelistPlayback: {},
   simplePageConfig: { title: 'Performer View', columns: 3, tiles: [] },
+  groups: {},
+  midiMappings: [],
+  midiPorts: [],
+  activeMidiPort: null,
+  midiLearnMappingId: null,
+  oscConfig: { enabled: false, port: 8000 },
+  outputDriverConfig: { driver: 'enttec-usb' },
+  outputDriverStatus: 'disconnected',
+  timelines: {},
+  timelinePlayback: {},
+  stageBackground: null,
+  undoAvailable: false,
+  undoLabel: null,
   selectedFixtureIds: [],
+  selectedGroupId: null,
   connected: false,
+  toasts: [],
 
   hydrate: (state) =>
     set({
@@ -115,6 +198,13 @@ export const useShowStore = create<ShowStore>((set) => ({
       cuelists: state.cuelists ?? {},
       cuelistPlayback: state.cuelistPlayback ?? {},
       simplePageConfig: state.simplePageConfig ?? { title: 'Performer View', columns: 3, tiles: [] },
+      groups: state.groups ?? {},
+      midiMappings: state.midiMappings ?? [],
+      oscConfig: state.oscConfig ?? { enabled: false, port: 8000 },
+      outputDriverConfig: state.outputDriverConfig ?? { driver: 'enttec-usb' },
+      timelines: state.timelines ?? {},
+      timelinePlayback: state.timelinePlayback ?? {},
+      stageBackground: state.stageBackground ?? null,
     }),
 
   applyDmxUpdate: (msg) =>
@@ -142,7 +232,35 @@ export const useShowStore = create<ShowStore>((set) => ({
 
   applySimplePageUpdate: (simplePageConfig) => set({ simplePageConfig }),
 
-  setSelectedFixture: (id) => set({ selectedFixtureIds: id ? [id] : [] }),
+  applyGroupsUpdate: (groups) => set({ groups }),
+
+  applyMidiMappingsUpdate: (midiMappings) => set({ midiMappings }),
+
+  applyMidiPortsUpdate: (midiPorts, activeMidiPort) => set({ midiPorts, activeMidiPort }),
+
+  applyMidiLearnUpdate: (midiLearnMappingId) => set({ midiLearnMappingId }),
+
+  applyOscConfigUpdate: (oscConfig) => set({ oscConfig }),
+
+  applyOutputDriverUpdate: (outputDriverConfig, outputDriverStatus) => set({ outputDriverConfig, outputDriverStatus }),
+
+  applyTimelinesUpdate: (timelines, timelinePlayback) => set({ timelines, timelinePlayback }),
+
+  applyUndoUpdate: (undoAvailable, undoLabel) => set({ undoAvailable, undoLabel }),
+
+  applyStageBackgroundUpdate: (stageBackground) => set({ stageBackground }),
+
+  addToast: (kind, text) =>
+    set((s) => {
+      const newest = s.toasts[s.toasts.length - 1];
+      if (newest && newest.text === text) return s; // dedupe rapid repeats
+      const toasts = [...s.toasts, { id: nextToastId++, kind, text }];
+      return { toasts: toasts.slice(-5) };
+    }),
+
+  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+
+  setSelectedFixture: (id) => set({ selectedFixtureIds: id ? [id] : [], selectedGroupId: null }),
 
   toggleFixtureSelection: (id) =>
     set((s) => {
@@ -151,6 +269,19 @@ export const useShowStore = create<ShowStore>((set) => ({
         ? { selectedFixtureIds: existing.filter((x) => x !== id) }
         : { selectedFixtureIds: [...existing, id] };
     }),
+
+  selectGroup: (groupId) => {
+    if (!groupId) {
+      set({ selectedGroupId: null, selectedFixtureIds: [] });
+      return;
+    }
+    const { groups } = get();
+    const group = groups[groupId];
+    set({
+      selectedGroupId: groupId,
+      selectedFixtureIds: group ? [...group.fixtureIds] : [],
+    });
+  },
 
   optimisticSetParams: (id, params) =>
     set((s) => ({

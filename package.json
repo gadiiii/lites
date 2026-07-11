@@ -8,8 +8,10 @@
     "client"
   ],
   "scripts": {
+    "predev": "npm run build -w shared",
     "dev": "concurrently -n server,client -c cyan,magenta \"npm run dev -w server\" \"npm run dev -w client\"",
     "build": "npm run build -w shared && npm run build -w server && npm run build -w client",
+    "typecheck": "npm run build -w shared && tsc --noEmit -p server && tsc --noEmit -p client",
     "start": "node server/dist/index.js",
     "clean": "rm -rf server/dist client/dist shared/dist app/dist",
     "app": "npm run build -w shared && npm run build -w server && npm --prefix app run dev",

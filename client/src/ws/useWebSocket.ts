@@ -25,10 +25,33 @@ function buildWsUrl(): string {
 const BASE_RECONNECT_MS = 500;
 const MAX_RECONNECT_MS = 10_000;
 
+/** Emit a browser-level event so components can listen for exported show data. */
+function emitShowExport(data: unknown) {
+  window.dispatchEvent(new CustomEvent('lites:showExport', { detail: data }));
+}
+
+/**
+ * Map server error codes to user-facing toast copy. Server messages for
+ * NOT_FOUND / CONFLICT / FORBIDDEN are already human-readable — pass through.
+ */
+function toastForError(code: string, message: string): { kind: 'error' | 'info'; text: string } {
+  switch (code) {
+    case 'PARSE_ERROR':
+    case 'VALIDATION_ERROR':
+      return { kind: 'error', text: 'Invalid values — change was rejected' };
+    case 'ADDRESS_CONFLICT':
+      // A warning, not a failure: the fixture is still added/updated
+      return { kind: 'info', text: `DMX address conflict: ${message.replace('Address overlaps: ', '')}` };
+    default:
+      return { kind: 'error', text: message };
+  }
+}
+
 export function useWebSocket() {
   const ws = useRef<WebSocket | null>(null);
   const reconnectDelay = useRef(BASE_RECONNECT_MS);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const disposed = useRef(false);
   const rafPending = useRef(false);
   const pendingMsg = useRef<ClientMessage | null>(null);
 
@@ -40,6 +63,16 @@ export function useWebSocket() {
     applyEffectsUpdate,
     applyCuelistsUpdate,
     applySimplePageUpdate,
+    applyGroupsUpdate,
+    applyMidiMappingsUpdate,
+    applyMidiPortsUpdate,
+    applyMidiLearnUpdate,
+    applyOscConfigUpdate,
+    applyOutputDriverUpdate,
+    applyTimelinesUpdate,
+    applyUndoUpdate,
+    applyStageBackgroundUpdate,
+    addToast,
     setConnected,
   } = useShowStore.getState();
 
@@ -73,11 +106,62 @@ export function useWebSocket() {
       case 'simplePageUpdate':
         applySimplePageUpdate(msg.config as SimplePageConfig);
         break;
-      case 'error':
-        console.warn('[WS] Server error:', msg.code, msg.message);
+      case 'groupsUpdate':
+        applyGroupsUpdate(msg.groups);
         break;
+      case 'midiMappingsUpdate':
+        applyMidiMappingsUpdate(msg.mappings);
+        break;
+      case 'midiPortsUpdate':
+        applyMidiPortsUpdate(msg.ports, msg.activePort);
+        break;
+      case 'midiLearnUpdate':
+        applyMidiLearnUpdate(msg.mappingId);
+        break;
+      case 'oscConfigUpdate':
+        applyOscConfigUpdate(msg.config);
+        break;
+      case 'outputDriverUpdate':
+        applyOutputDriverUpdate(msg.config, msg.driverStatus as 'connected' | 'error' | 'disconnected');
+        break;
+      case 'timelinesUpdate':
+        applyTimelinesUpdate(msg.timelines, msg.playback);
+        break;
+      case 'showExport':
+        emitShowExport(msg.data);
+        break;
+      case 'undoUpdate':
+        applyUndoUpdate(msg.available, msg.label);
+        break;
+      case 'stageBackgroundUpdate':
+        applyStageBackgroundUpdate(msg.background);
+        break;
+      case 'error': {
+        console.warn('[WS] Server error:', msg.code, msg.message);
+        const { kind, text } = toastForError(msg.code, msg.message);
+        addToast(kind, text);
+        break;
+      }
     }
-  }, [hydrate, applyDmxUpdate, applyPatchUpdate, applyPresetsUpdate, applyEffectsUpdate, applyCuelistsUpdate, applySimplePageUpdate]);
+  }, [
+    hydrate,
+    applyDmxUpdate,
+    applyPatchUpdate,
+    applyPresetsUpdate,
+    applyEffectsUpdate,
+    applyCuelistsUpdate,
+    applySimplePageUpdate,
+    applyGroupsUpdate,
+    applyMidiMappingsUpdate,
+    applyMidiPortsUpdate,
+    applyMidiLearnUpdate,
+    applyOscConfigUpdate,
+    applyOutputDriverUpdate,
+    applyTimelinesUpdate,
+    applyUndoUpdate,
+    applyStageBackgroundUpdate,
+    addToast,
+  ]);
 
   const connect = useCallback(() => {
     if (reconnectTimer.current) {
@@ -97,23 +181,27 @@ export function useWebSocket() {
     socket.addEventListener('message', handleMessage);
 
     socket.addEventListener('close', () => {
-      console.log(`[WS] Disconnected. Reconnecting in ${reconnectDelay.current}ms…`);
       setConnected(false);
       ws.current = null;
+      // Don't reconnect after the owning component unmounted — the close
+      // event fires asynchronously, after cleanup has already run.
+      if (disposed.current) return;
+      console.log(`[WS] Disconnected. Reconnecting in ${reconnectDelay.current}ms…`);
       reconnectTimer.current = setTimeout(() => {
         reconnectDelay.current = Math.min(reconnectDelay.current * 2, MAX_RECONNECT_MS);
         connect();
       }, reconnectDelay.current);
     });
 
-    socket.addEventListener('error', (e) => {
-      console.error('[WS] Error:', e);
-    });
+    // No 'error' listener: the browser's error event carries no detail and a
+    // 'close' event (which logs and schedules the reconnect) always follows.
   }, [handleMessage, setConnected]);
 
   useEffect(() => {
+    disposed.current = false;
     connect();
     return () => {
+      disposed.current = true;
       if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
       ws.current?.close();
     };

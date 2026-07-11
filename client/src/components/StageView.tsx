@@ -1,29 +1,57 @@
 /**
  * StageView.tsx — Konva canvas stage for fixture placement.
- * Background: near-black with a subtle lighter "stage floor" rect at the bottom.
- * Clicking the background deselects any selected fixture.
+ *
+ * View transform (client-local, never persisted):
+ *   - wheel: zoom toward the pointer (clamped 0.3–3×)
+ *   - drag empty space: pan (fixture drags win — nearest draggable ancestor)
+ *   - double-click empty space (or the ⌂ button): reset view
+ *
+ * Optional stage-plot background image renders behind fixtures in world
+ * coordinates, so it pans/zooms with them. Clicking the background deselects.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Stage, Layer, Rect } from 'react-konva';
+import { Stage, Layer, Rect, Image as KonvaImage } from 'react-konva';
 import type { KonvaEventObject } from 'konva/lib/Node';
 import { useShowStore } from '../store/useShowStore.js';
 import FixtureCircle from './FixtureCircle.js';
 import { T } from '../theme.js';
+import { Btn } from '../ui.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
 
 interface Props {
   ws: ReturnType<typeof useWebSocket>;
 }
 
+const MIN_SCALE = 0.3;
+const MAX_SCALE = 3;
+const ZOOM_FACTOR = 1.08;
+
 export default function StageView({ ws }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [size, setSize] = useState({ width: 800, height: 600 });
   const [dropActive, setDropActive] = useState(false);
+  const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
 
   const fixtures = useShowStore((s) => s.fixtures);
   const fixtureIds = useMemo(() => Object.keys(fixtures), [fixtures]);
   const setSelected = useShowStore((s) => s.setSelectedFixture);
+  const stageBackground = useShowStore((s) => s.stageBackground);
+  const addToast = useShowStore((s) => s.addToast);
+
+  // Load the background image element when the URL changes
+  const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null);
+  useEffect(() => {
+    if (!stageBackground?.url) {
+      setBgImage(null);
+      return;
+    }
+    const img = new window.Image();
+    img.onload = () => setBgImage(img);
+    img.onerror = () => setBgImage(null);
+    img.src = stageBackground.url;
+  }, [stageBackground?.url]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -44,8 +72,34 @@ export default function StageView({ ws }: Props) {
     [setSelected]
   );
 
-  // Stage floor rect covers the bottom 35% of the stage
-  const floorH = Math.round(size.height * 0.35);
+  // Wheel zoom toward the pointer — keeps the world point under the cursor fixed
+  const handleWheel = useCallback((e: KonvaEventObject<WheelEvent>) => {
+    e.evt.preventDefault();
+    const stage = e.target.getStage();
+    if (!stage) return;
+    const pointer = stage.getPointerPosition();
+    if (!pointer) return;
+    setView((v) => {
+      const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, v.scale * (e.evt.deltaY < 0 ? ZOOM_FACTOR : 1 / ZOOM_FACTOR)));
+      const world = { x: (pointer.x - v.x) / v.scale, y: (pointer.y - v.y) / v.scale };
+      return { scale: next, x: pointer.x - world.x * next, y: pointer.y - world.y * next };
+    });
+  }, []);
+
+  // Sync pan state after a stage drag. Fixture drags bubble their dragend up
+  // here too — the target guard is load-bearing (without it fixture drags
+  // corrupt the pan offset).
+  const handleStageDragEnd = useCallback((e: KonvaEventObject<DragEvent>) => {
+    const stage = e.target.getStage();
+    if (!stage || e.target !== stage) return;
+    setView((v) => ({ ...v, x: stage.x(), y: stage.y() }));
+  }, []);
+
+  const resetView = useCallback(() => setView({ scale: 1, x: 0, y: 0 }), []);
+
+  const handleStageDblClick = useCallback((e: KonvaEventObject<MouseEvent>) => {
+    if (e.target === e.target.getStage() || e.target.name() === 'bg') resetView();
+  }, [resetView]);
 
   const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     if (e.dataTransfer.types.includes('lites/fixture-id')) {
@@ -64,14 +118,53 @@ export default function StageView({ ws }: Props) {
       const fixtureId = e.dataTransfer.getData('lites/fixture-id');
       if (!fixtureId || !containerRef.current) return;
       const rect = containerRef.current.getBoundingClientRect();
-      const x = Math.round(e.clientX - rect.left);
-      const y = Math.round(e.clientY - rect.top);
+      // Inverse view transform: screen px → world coordinates
+      const x = Math.round((e.clientX - rect.left - view.x) / view.scale);
+      const y = Math.round((e.clientY - rect.top - view.y) / view.scale);
       ws.send({ type: 'moveFixture', fixtureId, x, y });
       useShowStore.getState().optimisticMoveFixture(fixtureId, x, y);
       useShowStore.getState().setSelectedFixture(fixtureId);
     },
-    [ws]
+    [ws, view]
   );
+
+  // ── Background upload / opacity / clear ────────────────────────────────────
+
+  const uploadBackground = useCallback(async (file: File) => {
+    try {
+      const token = localStorage.getItem('lites_token') ?? '';
+      const res = await fetch('/api/stage-background', {
+        method: 'POST',
+        headers: {
+          'Content-Type': file.type,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: file,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: 'Upload failed' })) as { error?: string };
+        addToast('error', err.error ?? 'Background upload failed');
+        return;
+      }
+      const { url } = await res.json() as { url: string };
+      ws.send({ type: 'setStageBackground', background: { url, opacity: stageBackground?.opacity ?? 0.5 } });
+    } catch {
+      addToast('error', 'Background upload failed — is the server running?');
+    }
+  }, [ws, stageBackground?.opacity, addToast]);
+
+  const setBgOpacity = useCallback((opacity: number) => {
+    if (!stageBackground) return;
+    ws.send({ type: 'setStageBackground', background: { ...stageBackground, opacity } });
+  }, [ws, stageBackground]);
+
+  // World-coordinate rect that covers the visible viewport (for deselect clicks)
+  const bgRect = {
+    x: -view.x / view.scale,
+    y: -view.y / view.scale,
+    width: size.width / view.scale,
+    height: size.height / view.scale,
+  };
 
   return (
     <div
@@ -85,47 +178,106 @@ export default function StageView({ ws }: Props) {
         background: T.bg,
         outline: dropActive ? `2px dashed ${T.accent}` : 'none',
         outlineOffset: -2,
+        position: 'relative',
       }}
     >
       <Stage
         width={size.width}
         height={size.height}
+        scaleX={view.scale}
+        scaleY={view.scale}
+        x={view.x}
+        y={view.y}
+        draggable
+        dragDistance={3}
+        onWheel={handleWheel}
+        onDragEnd={handleStageDragEnd}
         onClick={handleStageClick}
         onTap={handleStageClick}
+        onDblClick={handleStageDblClick}
       >
         <Layer>
-          {/* Full bg — catches deselect clicks */}
+          {/* Full bg — catches deselect clicks; sized to the visible viewport */}
           <Rect
             name="bg"
-            x={0} y={0}
-            width={size.width}
-            height={size.height}
+            x={bgRect.x} y={bgRect.y}
+            width={bgRect.width}
+            height={bgRect.height}
             fill={T.bg}
           />
-          {/* Subtle stage floor */}
-          <Rect
-            x={0}
-            y={size.height - floorH}
-            width={size.width}
-            height={floorH}
-            fill="#111111"
-            listening={false}
-          />
-          {/* Floor edge highlight line */}
-          <Rect
-            x={0}
-            y={size.height - floorH}
-            width={size.width}
-            height={1}
-            fill={T.border}
-            listening={false}
-          />
+
+          {/* Stage-plot underlay (world coords — pans/zooms with fixtures) */}
+          {bgImage && stageBackground && (
+            <KonvaImage
+              image={bgImage}
+              x={0} y={0}
+              opacity={stageBackground.opacity}
+              listening={false}
+            />
+          )}
 
           {fixtureIds.map((id) => (
             <FixtureCircle key={id} fixtureId={id} ws={ws} />
           ))}
         </Layer>
       </Stage>
+
+      {/* View + background controls overlay */}
+      <div
+        style={{
+          position: 'absolute',
+          top: 8,
+          right: 8,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          background: T.surface,
+          border: `1px solid ${T.border}`,
+          borderRadius: T.radiusSm,
+          padding: '4px 8px',
+          boxShadow: T.shadow.sm,
+        }}
+      >
+        <span style={{ fontFamily: T.mono, fontSize: 10, color: T.muted, minWidth: 34, textAlign: 'right' }}>
+          {Math.round(view.scale * 100)}%
+        </span>
+        <Btn size="sm" variant="ghost" onClick={resetView} title="Reset zoom & pan (or double-click the stage)">⌂</Btn>
+        <Btn size="sm" variant="ghost" onClick={() => fileRef.current?.click()} title="Upload a stage-plot background image">BG</Btn>
+        {stageBackground && (
+          <>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={stageBackground.opacity}
+              onChange={(e) => setBgOpacity(Number(e.target.value))}
+              title="Background opacity"
+              style={{ width: 60, accentColor: T.accent }}
+            />
+            <Btn
+              size="sm"
+              variant="ghost"
+              onClick={() => ws.send({ type: 'setStageBackground', background: null })}
+              title="Remove background image"
+              style={{ color: T.danger }}
+            >
+              ×
+            </Btn>
+          </>
+        )}
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) void uploadBackground(file);
+            e.target.value = '';
+          }}
+        />
+      </div>
     </div>
   );
 }
