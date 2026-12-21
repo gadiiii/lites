@@ -12,11 +12,11 @@ import { TempoBar } from './Tempo.js';
 type Ws = ReturnType<typeof useWebSocket>;
 interface Props { ws: Ws; }
 
-const CATEGORIES: { id: EffectTemplate['category']; label: string; color: string }[] = [
-  { id: 'rgb',      label: 'Color',          color: '#4ade80' },
-  { id: 'movement', label: 'Movement',       color: '#60a5fa' },
-  { id: 'dimmer',   label: 'Dimmer',         color: '#d4d4d4' },
-  { id: 'color',    label: 'Single channel', color: '#f97316' },
+const CATEGORIES: { id: EffectTemplate['category']; label: string }[] = [
+  { id: 'rgb', label: 'Color' },
+  { id: 'movement', label: 'Movement' },
+  { id: 'dimmer', label: 'Dimmer' },
+  { id: 'color',    label: 'Single channel' },
 ];
 const categoryRank = new Map(CATEGORIES.map((c, i) => [c.id, i]));
 
@@ -32,8 +32,7 @@ function EffectIcon({ template: t }: { template: EffectTemplate }) {
   if (t.kind === 'hue') {
     return <span aria-hidden style={{ width: 28, height: 14, borderRadius: 4, flexShrink: 0, background: hueSweep(t.hueFrom ?? 0, t.hueTo ?? 360, t.saturation ?? 100) }} />;
   }
-  const color = CATEGORIES.find((c) => c.id === t.category)?.color;
-  return <span aria-hidden style={{ width: 28, textAlign: 'center', fontSize: 16, flexShrink: 0, color }}>{t.kind === 'move' ? SHAPE_ICONS[t.shape ?? 'circle'] : WAVEFORM_ICONS[t.waveform]}</span>;
+  return <span aria-hidden style={{ width: 28, textAlign: 'center', fontSize: 16, flexShrink: 0, color: T.textSub }}>{t.kind === 'move' ? SHAPE_ICONS[t.shape ?? 'circle'] : WAVEFORM_ICONS[t.waveform]}</span>;
 }
 
 // ── Adding ────────────────────────────────────────────────────────────────────
@@ -54,7 +53,7 @@ function AddEffectPanel({ template, onAdd, onClose }: {
     <section
       aria-label={`Add ${template.name}`}
       onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}
-      style={{ background: T.surface, border: `1px solid ${T.accent}`, borderRadius: T.radius, padding: 16, marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 22 }}
+      style={{ background: T.surface, border: `1px solid ${T.select}`, borderRadius: T.radius, padding: 16, marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 22 }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <EffectIcon template={template} />
@@ -120,7 +119,7 @@ function EffectInstanceRow({ ws, instance, template, open, onOpen }: {
   const { active } = instance;
   const names = instance.fixtureIds.map((id) => fixtures[id]?.name ?? 'deleted fixture');
   const speed = (options.tempoSync ?? template?.tempoSync)
-    ? `Tempo, ${BEATS.find((b) => b.mult === (options.tempoMultiplier ?? template?.tempoMultiplier ?? 1))?.label ?? 'custom'}`
+    ? `Every ${BEATS.find((b) => b.mult === (options.tempoMultiplier ?? template?.tempoMultiplier ?? 1))?.label ?? 'few beats'}`
     : `${options.rateBpm ?? template?.rateBpm}/min`;
   const size = coarse ? 44 : 34;
 
@@ -132,8 +131,8 @@ function EffectInstanceRow({ ws, instance, template, open, onOpen }: {
           aria-label={`${active ? 'Pause' : 'Start'} ${name}`}
           title={active ? 'Pause' : 'Start'}
           style={{
-            width: size, height: size, borderRadius: '50%', flexShrink: 0, cursor: 'pointer', fontSize: 13,
-            border: `2px solid ${active ? T.accent : T.border2}`, background: active ? T.accentDim : 'none', color: active ? '#fff' : T.muted,
+            width: size, height: size, borderRadius: '50%', flexShrink: 0, cursor: 'pointer', fontSize: 14,
+            border: `2px solid ${active ? T.accent : T.border2}`, background: active ? T.accent : 'none', color: active ? T.onLight : T.textSub,
           }}
         >
           {active ? '❚❚' : '▶'}
@@ -146,11 +145,11 @@ function EffectInstanceRow({ ws, instance, template, open, onOpen }: {
         >
           <span style={{ flex: 1, minWidth: 0 }}>
             <span style={{ display: 'block', fontSize: 14, fontWeight: 600, color: active ? T.text : T.muted }}>{name}</span>
-            <span style={{ display: 'block', fontSize: 12, color: T.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {active ? '' : 'Paused · '}{speed} · {names.length > 2 ? `${names.length} fixtures` : names.join(', ')}
+            <span style={{ display: 'block', fontSize: 13, color: T.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {active ? '' : 'Paused. '}{speed}, {names.length > 2 ? `${names.length} fixtures` : names.join(', ')}
             </span>
           </span>
-          <span aria-hidden style={{ color: T.muted, fontSize: 12, transform: open ? 'rotate(90deg)' : undefined }}>▶</span>
+          <span aria-hidden style={{ color: T.muted, fontSize: 13, transform: open ? 'rotate(90deg)' : undefined }}>▶</span>
         </button>
       </div>
       {open && template && (
@@ -250,7 +249,7 @@ export default function EffectsPage({ ws }: Props) {
     >
       <SectionHead>
         <h2 style={headText}>In this show</h2>
-        <span style={{ fontSize: 12, color: T.muted }}>{instances.length > 0 && `${running.length} running`}</span>
+        <span style={{ fontSize: 13, color: T.muted }}>{instances.length > 0 && `${running.length} running`}</span>
         {running.length > 1 && (
           <Btn
             onClick={() => running.forEach((i) => ws.send({ type: 'toggleEffect', instanceId: i.id, active: false }))}
@@ -261,7 +260,7 @@ export default function EffectsPage({ ws }: Props) {
         )}
       </SectionHead>
       {instances.length === 0 ? (
-        <div style={{ padding: 16, color: T.muted, fontSize: 13 }}>No effects yet. Pick one from the library to start it.</div>
+        <div style={{ padding: 16, color: T.muted, fontSize: 14 }}>No effects yet. Pick one from the library to start it.</div>
       ) : (
         <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
           {instances.map((inst) => (
@@ -285,7 +284,7 @@ export default function EffectsPage({ ws }: Props) {
           style={{
             flex: '1 1 140px', minWidth: 0, maxWidth: wide ? 260 : undefined, minHeight: coarse ? 40 : 28,
             background: T.surface2, border: `1px solid ${T.border2}`, borderRadius: T.radiusSm,
-            color: T.text, fontFamily: T.font, fontSize: 13, padding: '0 10px',
+            color: T.text, fontFamily: T.font, fontSize: 14, padding: '0 10px',
           }}
         />
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
@@ -298,14 +297,14 @@ export default function EffectsPage({ ws }: Props) {
         {adding && (
           <AddEffectPanel key={adding.id} template={adding} onAdd={(ids, options) => handleAdd(adding, ids, options)} onClose={() => setAdding(null)} />
         )}
-        {families.length === 0 && <div style={{ color: T.muted, fontSize: 13, padding: 12 }}>No effects match{query ? ` “${query}”` : ''}.</div>}
+        {families.length === 0 && <div style={{ color: T.muted, fontSize: 14, padding: 12 }}>No effects match{query ? ` “${query}”` : ''}.</div>}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(220px, 100%), 1fr))', gap: 8 }}>
           {families.map((f) => (
             <div key={`${f.category}:${f.family}`} style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: T.radius, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <EffectIcon template={f.variants[0].tmpl} />
                 <span style={{ fontSize: 14, color: T.text, fontWeight: 600, flex: 1, minWidth: 0 }}>{f.family}</span>
-                {!f.variants[0].tmpl.kind && <span style={{ fontSize: 11, color: T.muted }}>{f.variants[0].tmpl.param}</span>}
+                {!f.variants[0].tmpl.kind && <span style={{ fontSize: 12, color: T.muted }}>{f.variants[0].tmpl.param}</span>}
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {f.variants.map(({ tmpl, label }) => (

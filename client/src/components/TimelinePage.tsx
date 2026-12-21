@@ -44,8 +44,7 @@ export default function TimelinePage({ ws }: TimelinePageProps) {
       <div style={{
         width: phone ? '100%' : 200,
         borderRight: phone ? 'none' : `1px solid ${T.border}`,
-        ...(phone && selected ? { display: 'none' } : {}),
-        display: 'flex',
+        display: phone && selected ? 'none' : 'flex',
         flexDirection: 'column',
         flexShrink: 0,
       }}>
@@ -68,22 +67,22 @@ export default function TimelinePage({ ws }: TimelinePageProps) {
                   justifyContent: 'space-between',
                   padding: '6px 10px',
                   background: isSelected ? T.surface2 : 'transparent',
-                  borderLeft: isSelected ? `2px solid ${T.accent}` : '2px solid transparent',
+                  borderLeft: isSelected ? `2px solid ${T.select}` : '2px solid transparent',
                   cursor: 'pointer',
                   gap: 4,
                 }}
               >
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 12, color: T.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <div style={{ fontSize: 13, color: T.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {tl.name}
                   </div>
-                  <div style={{ fontSize: 10, color: T.muted }}>{(tl.duration / 1000).toFixed(1)}s {tl.loop ? '↻' : ''}</div>
+                  <div style={{ fontSize: 12, color: T.muted }}>{(tl.duration / 1000).toFixed(1)}s {tl.loop ? '↻' : ''}</div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  {pb?.playing && <span style={{ color: T.success, fontSize: 10 }}>▶</span>}
+                  {pb?.playing && <span style={{ color: T.success, fontSize: 12 }}>▶</span>}
                   <button
                     onClick={(e) => { e.stopPropagation(); deleteTimeline(tl.id); }}
-                    style={{ background: 'none', border: 'none', color: T.danger, cursor: 'pointer', fontSize: 12, padding: 2 }}
+                    style={{ background: 'none', border: 'none', color: T.danger, cursor: 'pointer', fontSize: 13, padding: 2 }}
                   >
                     ×
                   </button>
@@ -146,6 +145,7 @@ function TimelineEditor({ timeline, playback, fixtures, zoom, onZoomChange, ws }
     loop: timeline.loop,
   });
   const [showProps, setShowProps] = useState(false);
+  const phone = useViewportClass() === 'narrow'; // the name is already in the back bar
 
   const saveProps = () => {
     ws.send({
@@ -228,30 +228,31 @@ function TimelineEditor({ timeline, playback, fixtures, zoom, onZoomChange, ws }
       <div style={{
         display: 'flex',
         alignItems: 'center',
+        flexWrap: 'wrap',
         gap: 8,
         padding: '6px 12px',
         borderBottom: `1px solid ${T.border}`,
         flexShrink: 0,
       }}>
-        <span style={{ fontWeight: 600, color: T.text, fontSize: 13, minWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <span style={{ display: phone ? 'none' : undefined, fontWeight: 600, color: T.text, fontSize: 14, minWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {timeline.name}
         </span>
         <Btn
           variant={isPlaying ? 'danger' : 'primary'}
           onClick={() => { isPlaying ? ws.send({ type: 'timelineStop', timelineId: timeline.id }) : ws.send({ type: 'timelineGo', timelineId: timeline.id }); }}
         >
-          {isPlaying ? '■ Stop' : '▶ Play'}
+          {isPlaying ? 'Stop' : 'Play'}
         </Btn>
         <Btn
           variant="ghost"
           size="sm"
           onClick={() => ws.send({ type: 'timelineJump', timelineId: timeline.id, positionMs: 0 })}
-        >⏮</Btn>
-        <span style={{ fontSize: 11, color: T.muted, fontFamily: 'monospace' }}>
+        >Rewind</Btn>
+        <span style={{ fontSize: 12, color: T.muted, fontFamily: T.font }}>
           {(position / 1000).toFixed(2)}s / {(timeline.duration / 1000).toFixed(1)}s
         </span>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: T.muted }}>
-          Zoom:
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: T.muted }}>
+          Zoom
           <input
             type="range"
             min={0.2}
@@ -264,7 +265,7 @@ function TimelineEditor({ timeline, playback, fixtures, zoom, onZoomChange, ws }
           {zoom.toFixed(1)}×
         </label>
         <Btn variant="ghost" size="sm" onClick={() => setShowProps(!showProps)} style={{ marginLeft: 'auto' }}>
-          ⚙ Props
+          Edit details
         </Btn>
       </div>
 
@@ -319,7 +320,7 @@ function TimelineEditor({ timeline, playback, fixtures, zoom, onZoomChange, ws }
                   padding: '0 8px',
                   background: T.surface,
                   borderRight: `1px solid ${T.border}`,
-                  fontSize: 11,
+                  fontSize: 12,
                   color: T.text,
                   overflow: 'hidden',
                   whiteSpace: 'nowrap',
@@ -360,7 +361,7 @@ function TimelineEditor({ timeline, playback, fixtures, zoom, onZoomChange, ws }
         gap: 8,
         flexWrap: 'wrap',
       }}>
-        <Label style={{ marginBottom: 0 }}>Add Event</Label>
+        <Label style={{ marginBottom: 0 }}>Add event</Label>
         <Select value={newEventFixtureId} onChange={(e) => setNewEventFixtureId(e.target.value)}>
           {Object.values(fixtures).map((f) => (
             <option key={f.id} value={f.id}>{f.name}</option>
@@ -424,7 +425,7 @@ function TimelineRuler({ duration, pxPerMs, labelWidth, onJump }: {
               alignItems: 'flex-start',
             }}
           >
-            <span style={{ fontSize: 10, color: T.muted, marginLeft: 2, paddingTop: 3 }}>
+            <span style={{ fontSize: 12, color: T.muted, marginLeft: 2, paddingTop: 3 }}>
               {ms / 1000}s
             </span>
             <div style={{ width: 1, height: 6, background: T.muted, marginTop: 'auto' }} />
@@ -525,7 +526,7 @@ function EventBlock({ event, pxPerMs, duration, onCommit, onDelete }: EventBlock
         width,
         height: ROW_HEIGHT - 6,
         background: `hsl(210, 60%, ${20 + brightness * 0.3}%)`,
-        border: `1px solid ${T.timelineEvent}`,
+        border: `1px solid ${T.select}`,
         borderRadius: 3,
         display: 'flex',
         alignItems: 'center',
@@ -538,13 +539,13 @@ function EventBlock({ event, pxPerMs, duration, onCommit, onDelete }: EventBlock
       }}
       title={`${event.param}=${event.value} @${snapMs(shownTime)}ms fade${snapMs(shownFade)}ms — drag to move, drag right edge to stretch`}
     >
-      <span style={{ fontSize: 10, color: '#e0f4ff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', pointerEvents: 'none' }}>
+      <span style={{ fontSize: 12, color: T.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', pointerEvents: 'none' }}>
         {event.param}:{event.value}
       </span>
       <button
         onPointerDown={(e) => e.stopPropagation()}
         onClick={onDelete}
-        style={{ background: 'none', border: 'none', color: T.danger, cursor: 'pointer', fontSize: 11, padding: 0, lineHeight: 1, flexShrink: 0 }}
+        style={{ background: 'none', border: 'none', color: T.danger, cursor: 'pointer', fontSize: 12, padding: 0, lineHeight: 1, flexShrink: 0 }}
       >
         ×
       </button>

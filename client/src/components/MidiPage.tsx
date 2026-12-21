@@ -35,7 +35,7 @@ export default function MidiPage({ ws }: MidiPageProps) {
   const addMapping = () => {
     ws.send({
       type: 'addMidiMapping',
-      label: 'New Mapping',
+      label: 'New mapping',
       source: 'cc',
       channel: 0,
       number: 0,
@@ -72,7 +72,7 @@ export default function MidiPage({ ws }: MidiPageProps) {
         gap: 12,
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <span style={{ fontWeight: 600, color: T.text, fontSize: 13 }}>MIDI Input</span>
+          <span style={{ fontWeight: 600, color: T.text, fontSize: 14 }}>MIDI input</span>
           <Select
             value={activeMidiPort ?? ''}
             onChange={(e) => ws.send({ type: 'setMidiPort', port: e.target.value || null })}
@@ -86,15 +86,15 @@ export default function MidiPage({ ws }: MidiPageProps) {
             Refresh
           </Btn>
         </div>
-        <Btn variant="primary" size="sm" onClick={addMapping}>+ Add Mapping</Btn>
+        <Btn variant="primary" size="sm" onClick={addMapping}>+ Add mapping</Btn>
       </div>
 
       {/* Mapping list */}
       <div style={{ flex: 1, overflowY: 'auto', padding: '8px 16px' }}>
         {midiMappings.length === 0 ? (
-          <EmptyState message='No MIDI mappings.' detail='Click "+ Add Mapping" to create one.' />
+          <EmptyState message='No MIDI mappings.' detail='Click "+ Add mapping" to create one.' />
         ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
             <thead>
               <tr style={{ color: T.muted, borderBottom: `1px solid ${T.border}` }}>
                 <th style={thStyle}>Label</th>
@@ -136,7 +136,7 @@ const thStyle: React.CSSProperties = {
   textAlign: 'left',
   padding: '4px 8px',
   fontWeight: 500,
-  fontSize: 11,
+  fontSize: 12,
 };
 
 const tdStyle: React.CSSProperties = {
@@ -263,7 +263,7 @@ function OutputDriverPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } 
       gap: 12,
       flexWrap: 'wrap',
     }}>
-      <span style={{ fontWeight: 600, color: T.text, fontSize: 12 }}>DMX Output</span>
+      <span style={{ fontWeight: 600, color: T.text, fontSize: 13 }}>DMX output</span>
       <span style={{ width: 7, height: 7, borderRadius: '50%', background: statusColor, flexShrink: 0, display: 'inline-block' }} />
       <Select
         value={outputDriverConfig.driver}
@@ -290,7 +290,7 @@ function OutputDriverPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } 
             onChange={(e) => ws.send({ type: 'setOutputDriver', config: { ...outputDriverConfig, artnetIp: e.target.value } })}
             style={{ width: 150 }}
           />
-          <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: T.muted }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: T.muted }}>
             Universe:
             <Input
               type="number"
@@ -304,7 +304,7 @@ function OutputDriverPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } 
         </>
       )}
       {outputDriverConfig.driver === 'sacn' && (
-        <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: T.muted }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: T.muted }}>
           Universe:
           <Input
             type="number"
@@ -332,8 +332,8 @@ function OscInfoPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } }) {
       alignItems: 'center',
       gap: 16,
     }}>
-      <span style={{ fontWeight: 600, color: T.text, fontSize: 12 }}>OSC</span>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: T.muted }}>
+      <span style={{ fontWeight: 600, color: T.text, fontSize: 13 }}>OSC</span>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: T.muted }}>
         <input
           type="checkbox"
           checked={oscConfig.enabled}
@@ -341,7 +341,7 @@ function OscInfoPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } }) {
         />
         Enabled
       </label>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: T.muted }}>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: T.muted }}>
         UDP Port:
         <Input
           type="number"
@@ -352,7 +352,7 @@ function OscInfoPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } }) {
           style={{ width: 70 }}
         />
       </label>
-      <span style={{ fontSize: 11, color: T.muted }}>
+      <span style={{ fontSize: 12, color: T.muted }}>
         Addresses: /lites/fixture/:id/:param &nbsp;|&nbsp; /lites/preset/:id &nbsp;|&nbsp; /lites/master &nbsp;|&nbsp; /lites/blackout &nbsp;|&nbsp; /lites/cuelist/:id/go
       </span>
     </div>

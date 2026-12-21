@@ -48,9 +48,9 @@ function BottomTabs({ activeView, onNavigate }: Omit<NavTabsProps, 'bottom'>) {
               gap: 3,
               background: 'none',
               border: 'none',
-              color: active ? T.accent : T.muted,
+              color: active ? T.text : T.muted,
               fontFamily: T.font,
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: active ? 600 : 500,
               cursor: 'pointer',
             }}
@@ -101,18 +101,17 @@ export default function NavTabs({ activeView, onNavigate, bottom = false }: NavT
             style={{
               background: 'none',
               border: 'none',
-              borderBottom: active ? `2px solid ${T.accent}` : '2px solid transparent',
-              color: active ? T.textSub : T.muted,
+              borderBottom: active ? `2px solid ${T.text}` : '2px solid transparent',
+              color: active ? T.text : T.muted,
               fontFamily: T.font,
-              fontSize: 12,
-              fontWeight: active ? 600 : 400,
+              fontSize: 15,
+              fontWeight: active ? 600 : 500,
               cursor: 'pointer',
               padding: '0 16px',
               height: '100%',
               flexShrink: 0,
               whiteSpace: 'nowrap',
-              letterSpacing: '0.04em',
-              textTransform: 'uppercase',
+
               transition: 'color 0.15s, border-color 0.15s',
             }}
           >

@@ -28,8 +28,8 @@ export function Chip({ on, children, ...rest }: { on: boolean } & React.ButtonHT
       {...rest}
       style={{
         minHeight: coarse ? 40 : 28, padding: '0 12px', borderRadius: T.radiusSm,
-        border: `1px solid ${on ? T.accent : T.border2}`, background: on ? T.accentDim : T.surface2,
-        color: on ? '#fff' : T.muted, fontFamily: T.font, fontSize: 12, fontWeight: 500, cursor: 'pointer',
+        border: `1px solid ${on ? T.select : T.border2}`, background: on ? T.selectDim : 'transparent',
+        color: on ? T.text : T.textSub, fontFamily: T.font, fontSize: 13, fontWeight: 500, cursor: 'pointer',
       }}
     >
       {children}
@@ -40,7 +40,7 @@ export function Chip({ on, children, ...rest }: { on: boolean } & React.ButtonHT
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div role="group" aria-label={title} style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
-      <div style={{ fontSize: 13, fontWeight: 600, color: T.text }}>{title}</div>
+      <div style={{ fontSize: 14, fontWeight: 600, color: T.text }}>{title}</div>
       {children}
     </div>
   );
@@ -65,7 +65,7 @@ export function FixturePicker({ template, selected, onChange }: {
   const needs = template.kind === 'hue' ? 'red, green and blue' : template.kind === 'move' ? 'pan or tilt' : template.param;
 
   if (usable.length === 0) {
-    return <Group title="Fixtures"><div style={{ fontSize: 12, color: T.muted }}>No fixture in this show has {needs}.</div></Group>;
+    return <Group title="Fixtures"><div style={{ fontSize: 13, color: T.muted }}>No fixture in this show has {needs}.</div></Group>;
   }
   const groupChips = Object.values(groups)
     .map((g) => ({ g, ids: g.fixtureIds.filter((id) => usableIds.has(id)) }))
@@ -86,7 +86,7 @@ export function FixturePicker({ template, selected, onChange }: {
           );
         })}
       </Row>
-      {hidden > 0 && <div style={{ fontSize: 11, color: T.muted }}>{hidden} not shown: no {needs}.</div>}
+      {hidden > 0 && <div style={{ fontSize: 12, color: T.muted }}>{hidden} not shown: no {needs}.</div>}
     </Group>
   );
 }
@@ -99,7 +99,7 @@ export const BEATS: { mult: number; label: string }[] = [
 ];
 
 const SPREADS: { id: SpreadMode; label: string }[] = [
-  { id: 'left-right', label: 'Left → right' }, { id: 'right-left', label: 'Right → left' },
+  { id: 'left-right', label: 'Left to right' }, { id: 'right-left', label: 'Right to left' },
   { id: 'center-out', label: 'Center out' }, { id: 'random', label: 'Random' }, { id: 'order', label: 'Patch order' },
 ];
 
@@ -138,7 +138,7 @@ export function EffectControls({ template: t, options: o, onChange }: {
         </Row>
         {sync ? (
           <>
-            <div style={{ fontSize: 12, color: T.muted }}>One cycle every</div>
+            <div style={{ fontSize: 13, color: T.muted }}>One cycle every</div>
             <Row>{BEATS.map((b) => <Chip key={b.mult} on={mult === b.mult} onClick={() => onChange({ tempoMultiplier: b.mult })}>{b.label}</Chip>)}</Row>
           </>
         ) : (
@@ -148,7 +148,7 @@ export function EffectControls({ template: t, options: o, onChange }: {
 
       {kind === 'hue' && (
         <Group title="Color">
-          <div aria-hidden style={{ height: 12, borderRadius: 6, background: hueSweep(from, to, sat) }} />
+          <div aria-hidden style={{ height: 12, borderRadius: T.radiusSm, background: hueSweep(from, to, sat) }} />
           <Slider label="From" value={Math.round(from)} max={360} display={`${Math.round(from)}°`} track={RAINBOW} onChange={(hueFrom) => onChange({ hueFrom })} />
           <Slider label="To" value={Math.round(to)} max={360} display={`${Math.round(to)}°`} track={RAINBOW} onChange={(hueTo) => onChange({ hueTo })} />
           <Slider label="Saturation" value={sat} max={100} display={`${sat}%`} onChange={(saturation) => onChange({ saturation })} />
@@ -157,7 +157,7 @@ export function EffectControls({ template: t, options: o, onChange }: {
       {kind === 'move' && (
         <Group title="Movement">
           <Slider label="Size" value={o.size ?? t.size ?? 25} max={100} display={`${o.size ?? t.size ?? 25}%`} onChange={(size) => onChange({ size })} />
-          <div style={{ fontSize: 11, color: T.muted }}>Moves around where each fixture is aimed now.</div>
+          <div style={{ fontSize: 12, color: T.muted }}>Moves around where each fixture is aimed now.</div>
         </Group>
       )}
       {kind === 'param' && (

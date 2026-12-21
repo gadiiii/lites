@@ -58,7 +58,7 @@ function PresetCard({
     return (
       <div style={{
         background: T.surface,
-        border: `1px solid ${T.accent}`,
+        border: `1px solid ${T.select}`,
         borderRadius: T.radius,
         padding: 14,
         display: 'flex',
@@ -79,7 +79,7 @@ function PresetCard({
             borderRadius: T.radiusSm,
             color: T.text,
             fontFamily: T.font,
-            fontSize: 13,
+            fontSize: 14,
             padding: '4px 8px',
             outline: 'none',
           }}
@@ -87,11 +87,11 @@ function PresetCard({
         <div style={{ display: 'flex', gap: 6 }}>
           <button
             onClick={() => { onRename(nameInput); setRenaming(false); }}
-            style={{ padding: '3px 10px', borderRadius: T.radiusSm, border: `1px solid ${T.accent}`, background: T.accent, color: '#000', fontFamily: T.font, fontSize: 11, cursor: 'pointer' }}
+            style={{ padding: '3px 10px', borderRadius: T.radiusSm, border: `1px solid ${T.action}`, background: T.action, color: T.onLight, fontFamily: T.font, fontSize: 12, cursor: 'pointer' }}
           >Save</button>
           <button
             onClick={() => setRenaming(false)}
-            style={{ padding: '3px 10px', borderRadius: T.radiusSm, border: `1px solid ${T.border}`, background: 'none', color: T.muted, fontFamily: T.font, fontSize: 11, cursor: 'pointer' }}
+            style={{ padding: '3px 10px', borderRadius: T.radiusSm, border: `1px solid ${T.border}`, background: 'none', color: T.muted, fontFamily: T.font, fontSize: 12, cursor: 'pointer' }}
           >Cancel</button>
         </div>
       </div>
@@ -129,16 +129,16 @@ function PresetCard({
           />
         ))}
         {fixtureCount > 6 && (
-          <div style={{ width: 22, height: 22, borderRadius: 4, background: T.surface2, border: `1px solid ${T.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: T.dim }}>
+          <div style={{ width: 22, height: 22, borderRadius: 4, background: T.surface2, border: `1px solid ${T.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, color: T.dim }}>
             +{fixtureCount - 6}
           </div>
         )}
       </div>
 
       {/* Name + meta */}
-      <div style={{ fontWeight: 500, fontSize: 13, color: T.text, marginBottom: 2 }}>{preset.name}</div>
-      <div style={{ fontSize: 10, color: T.dim, fontFamily: T.mono }}>
-        {fixtureCount} fixture{fixtureCount !== 1 ? 's' : ''} · {date}
+      <div style={{ fontWeight: 500, fontSize: 14, color: T.text, marginBottom: 2 }}>{preset.name}</div>
+      <div style={{ fontSize: 12, color: T.dim, fontFamily: T.font }}>
+        {fixtureCount} fixture{fixtureCount !== 1 ? 's' : ''}, {date}
       </div>
 
       {/* Hover actions */}
@@ -153,20 +153,20 @@ function PresetCard({
           <button
             onClick={onRecall}
             title="Apply this preset to fixtures"
-            style={{ padding: '3px 10px', borderRadius: T.radiusSm, border: `1px solid ${T.accent}`, background: T.accent, color: '#000', fontFamily: T.font, fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+            style={{ padding: '3px 10px', borderRadius: T.radiusSm, border: `1px solid ${T.action}`, background: T.action, color: T.onLight, fontFamily: T.font, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
           >Recall</button>
           <button
             onClick={onUpdate}
             title="Update stored values from current live state"
-            style={{ padding: '3px 8px', borderRadius: T.radiusSm, border: `1px solid ${T.border}`, background: 'none', color: T.muted, fontFamily: T.font, fontSize: 11, cursor: 'pointer' }}
+            style={{ padding: '3px 8px', borderRadius: T.radiusSm, border: `1px solid ${T.border}`, background: 'none', color: T.muted, fontFamily: T.font, fontSize: 12, cursor: 'pointer' }}
           >Update</button>
           <button
             onClick={() => { setNameInput(preset.name); setRenaming(true); }}
-            style={{ padding: '3px 8px', borderRadius: T.radiusSm, border: `1px solid ${T.border}`, background: 'none', color: T.muted, fontFamily: T.font, fontSize: 11, cursor: 'pointer' }}
+            style={{ padding: '3px 8px', borderRadius: T.radiusSm, border: `1px solid ${T.border}`, background: 'none', color: T.muted, fontFamily: T.font, fontSize: 12, cursor: 'pointer' }}
           >Rename</button>
           <button
             onClick={onDelete}
-            style={{ padding: '3px 8px', borderRadius: T.radiusSm, border: `1px solid ${T.border}`, background: 'none', color: T.danger, fontFamily: T.font, fontSize: 11, cursor: 'pointer' }}
+            style={{ padding: '3px 8px', borderRadius: T.radiusSm, border: `1px solid ${T.border}`, background: 'none', color: T.danger, fontFamily: T.font, fontSize: 12, cursor: 'pointer' }}
           >Del</button>
         </div>
       )}
@@ -252,7 +252,7 @@ export default function PresetsPage({ ws }: Props) {
             borderRadius: T.radiusSm,
             color: T.text,
             fontFamily: T.font,
-            fontSize: 13,
+            fontSize: 14,
             padding: '6px 10px',
             width: 180,
             outline: 'none',
@@ -272,7 +272,7 @@ export default function PresetsPage({ ws }: Props) {
                   borderRight: `1px solid ${T.border}`,
                   color: scopeMode === id ? T.text : T.muted,
                   fontFamily: T.font,
-                  fontSize: 11,
+                  fontSize: 12,
                   padding: '4px 10px',
                   cursor: 'pointer',
                 }}
@@ -300,9 +300,9 @@ export default function PresetsPage({ ws }: Props) {
                     type="checkbox"
                     checked={customIds.has(f.id)}
                     onChange={(e) => toggleCustomId(f.id, e.target.checked)}
-                    style={{ accentColor: T.accent }}
+                    style={{ accentColor: T.select }}
                   />
-                  <span style={{ fontSize: 12, color: T.text, userSelect: 'none' }}>{f.name}</span>
+                  <span style={{ fontSize: 13, color: T.text, userSelect: 'none' }}>{f.name}</span>
                 </label>
               ))}
             </div>
@@ -313,20 +313,20 @@ export default function PresetsPage({ ws }: Props) {
           onClick={handleSave}
           disabled={!presetName.trim()}
           style={{
-            background: presetName.trim() ? T.accent : T.surface2,
+            background: presetName.trim() ? T.action : T.surface2,
             border: 'none',
             borderRadius: T.radiusSm,
-            color: presetName.trim() ? '#000' : T.dim,
+            color: presetName.trim() ? T.onLight : T.dim,
             fontFamily: T.font,
-            fontSize: 12,
+            fontSize: 13,
             fontWeight: 600,
             padding: '6px 16px',
             cursor: presetName.trim() ? 'pointer' : 'not-allowed',
             alignSelf: 'flex-start',
           }}
-        >Save State</button>
+        >Save state</button>
 
-        <div style={{ marginLeft: 'auto', color: T.dim, fontSize: 11, fontFamily: T.mono, alignSelf: 'center' }}>
+        <div style={{ marginLeft: 'auto', color: T.dim, fontSize: 12, fontFamily: T.font, alignSelf: 'center' }}>
           {sortedPresets.length} preset{sortedPresets.length !== 1 ? 's' : ''}
         </div>
       </div>
@@ -334,7 +334,7 @@ export default function PresetsPage({ ws }: Props) {
       {/* ── Preset grid ─────────────────────────────────────────────────────── */}
       <div style={{ flex: 1, overflowY: 'auto', padding: 20 }}>
         {sortedPresets.length === 0 ? (
-          <div style={{ textAlign: 'center', color: T.dim, padding: 48, fontSize: 13 }}>
+          <div style={{ textAlign: 'center', color: T.dim, padding: 48, fontSize: 14 }}>
             <div style={{ fontSize: 32, marginBottom: 12 }}>📸</div>
             <div>No presets yet.</div>
             <div style={{ marginTop: 4 }}>Set up your fixtures and save the state above.</div>

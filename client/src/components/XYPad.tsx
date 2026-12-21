@@ -66,13 +66,12 @@ export default function XYPad({ pan, tilt, onChange, size = 150 }: Props) {
             border: '2px solid #fff',
             transform: 'translate(-50%, -50%)',
             pointerEvents: 'none',
-            boxShadow: `0 0 8px ${T.accent}`,
           }}
         />
       </div>
 
-      <span style={{ fontFamily: T.mono, fontSize: 10, color: T.muted, letterSpacing: '0.06em', userSelect: 'none' }}>
-        PAN {String(pan).padStart(3, '0')} · TILT {String(tilt).padStart(3, '0')}
+      <span style={{ fontFamily: T.font, fontSize: 12, color: T.muted, userSelect: 'none' }}>
+        Pan {pan}, tilt {tilt}
       </span>
     </div>
   );

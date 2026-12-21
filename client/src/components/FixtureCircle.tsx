@@ -2,9 +2,8 @@
  * FixtureCircle.tsx
  *
  * Draggable fixture icon on the Konva stage.
- * Rendered as a layered PAR-can icon: outer ring → lens fill → dimmer overlay → lens highlight.
- * Selection: outer ring stroke → accent orange.
- * Lit: glow shadow bloom.
+ * The lens shows what the fixture is really putting out; LightPool draws what
+ * that light does to the stage. Selection is a white ring.
  */
 
 import React, { useCallback } from 'react';
@@ -13,18 +12,50 @@ import type Konva from 'konva';
 import type { KonvaEventObject } from 'konva/lib/Node';
 import { useShowStore } from '../store/useShowStore.js';
 import { T } from '../theme.js';
+import { fixtureLight, rgb } from '../light.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
 
 const R_OUTER  = 28;  // outer ring
 const R_LENS   = 20;  // lens fill
-const R_HILITE = 7;   // lens highlight dot
+const R_POOL   = 190; // how far its light reaches
 
 interface Props {
   fixtureId: string;
+  /** Stage zoom; labels stay the same size on screen */
+  zoom: number;
   ws: ReturnType<typeof useWebSocket>;
 }
 
-export default function FixtureCircle({ fixtureId, ws }: Props) {
+/**
+ * The light a fixture throws on the stage. Pools are drawn on their own layer
+ * with additive blending, so overlapping colors mix as they do in the room.
+ */
+export function LightPool({ fixtureId }: { fixtureId: string }) {
+  const profile  = useShowStore((s) => s.profiles[s.fixtures[fixtureId]?.profileId]);
+  const params   = useShowStore((s) => s.fixtureParams[fixtureId]);
+  const position = useShowStore((s) => s.fixturePositions[fixtureId]);
+  const blackout = useShowStore((s) => s.blackout);
+  const master   = useShowStore((s) => s.masterDimmer);
+  if (!position) return null;
+  const c = fixtureLight(params, profile, blackout, master);
+  if (Math.max(...c) < 4) return null;
+  const at = (alpha: number) => `rgba(${c[0]},${c[1]},${c[2]},${alpha})`;
+  return (
+    <Circle
+      x={position.x}
+      y={position.y}
+      radius={R_POOL}
+      fillRadialGradientStartRadius={0}
+      fillRadialGradientEndRadius={R_POOL}
+      fillRadialGradientColorStops={[0, at(0.75), 0.25, at(0.42), 0.55, at(0.14), 0.8, at(0.035), 1, at(0)]}
+      globalCompositeOperation="lighter"
+      listening={false}
+      perfectDrawEnabled={false}
+    />
+  );
+}
+
+export default function FixtureCircle({ fixtureId, zoom, ws }: Props) {
   const fixture      = useShowStore((s) => s.fixtures[fixtureId]);
   const params       = useShowStore((s) => s.fixtureParams[fixtureId]);
   const position     = useShowStore((s) => s.fixturePositions[fixtureId]);
@@ -33,6 +64,8 @@ export default function FixtureCircle({ fixtureId, ws }: Props) {
   const toggleSelected = useShowStore((s) => s.toggleFixtureSelection);
   const move         = useShowStore((s) => s.optimisticMoveFixture);
   const blackout     = useShowStore((s) => s.blackout);
+  const master       = useShowStore((s) => s.masterDimmer);
+  const profile      = useShowStore((s) => s.profiles[s.fixtures[fixtureId]?.profileId]);
 
   const handleDragMove = useCallback(
     (e: KonvaEventObject<DragEvent>) => {
@@ -64,18 +97,7 @@ export default function FixtureCircle({ fixtureId, ws }: Props) {
   // Early return only after every hook has run (rules of hooks)
   if (!fixture || !params || !position) return null;
 
-  // Effective dimmer factor (0 when blacked out). Fixtures without a dimmer
-  // channel (plain RGB) are always at full intensity.
-  const dimmer = typeof params.dimmer === 'number' ? params.dimmer : 255;
-  const dimmerFactor = blackout ? 0 : dimmer / 255;
-  const r = Math.round(params.red   * dimmerFactor);
-  const g = Math.round(params.green * dimmerFactor);
-  const b = Math.round(params.blue  * dimmerFactor);
-  const isOn = (r + g + b) > 8;
-
-  const lensColor   = `rgb(${params.red},${params.green},${params.blue})`;
-  const glowColor   = `rgb(${r},${g},${b})`;
-  const dimmerAlpha = Math.max(0, 1 - dimmerFactor);  // 1=fully dark, 0=fully bright
+  const lens = rgb(fixtureLight(params, profile, blackout, master));
 
   return (
     <Group
@@ -87,61 +109,30 @@ export default function FixtureCircle({ fixtureId, ws }: Props) {
       onClick={handleClick}
       onTap={handleClick}
     >
-      {/* Glow bloom (behind everything, only when lit) */}
-      {isOn && (
-        <Circle
-          radius={R_OUTER + 16}
-          fill={glowColor}
-          opacity={0.18}
-          listening={false}
-        />
-      )}
-
-      {/* Outer ring — body of the fixture */}
+      {/* Body */}
       <Circle
         radius={R_OUTER}
-        fill={T.surface}
-        stroke={isSelected ? T.accent : isOn ? T.border2 : '#555555'}
-        strokeWidth={isSelected ? 2.5 : 1.5}
-        shadowColor={isOn ? glowColor : undefined}
-        shadowBlur={isOn ? 24 : 0}
-        shadowOpacity={isOn ? 0.55 : 0}
+        fill={T.panel}
+        stroke={isSelected ? '#ffffff' : T.border2}
+        strokeWidth={isSelected ? 3 : 1.5}
       />
-
-      {/* Lens fill — the colour zone */}
-      <Circle
-        radius={R_LENS}
-        fill={lensColor}
-        listening={false}
-      />
-
-      {/* Dimmer overlay — black layer fades lens proportionally */}
-      <Circle
-        radius={R_LENS}
-        fill="#000000"
-        opacity={dimmerAlpha}
-        listening={false}
-      />
-
-      {/* Lens highlight — small specular dot */}
-      <Circle
-        radius={R_HILITE}
-        x={-6}
-        y={-6}
-        fill="rgba(255,255,255,0.13)"
-        listening={false}
-      />
+      {/* Lens */}
+      <Circle radius={R_LENS} fill={lens} stroke={T.stage} strokeWidth={1} listening={false} />
 
       {/* Name label */}
       <Text
         text={fixture.name}
-        fontSize={11}
-        fontFamily={T.mono}
-        fill={isSelected ? T.text : T.muted}
+        fontSize={13 / zoom}
+        fontFamily={T.font}
+        fontStyle={isSelected ? '600' : '500'}
+        fill={isSelected ? '#ffffff' : T.textSub}
+        shadowColor="#000000"
+        shadowBlur={4}
+        shadowOpacity={0.9}
         align="center"
-        width={80}
-        offsetX={40}
-        y={R_OUTER + 5}
+        width={120 / zoom}
+        offsetX={60 / zoom}
+        y={R_OUTER + 7}
         listening={false}
       />
     </Group>

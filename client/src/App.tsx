@@ -76,7 +76,7 @@ export default function App() {
         background: T.bg,
         color: T.text,
         fontFamily: T.font,
-        fontSize: 13,
+        fontSize: 14,
         overflow: 'hidden',
         paddingTop: 'env(safe-area-inset-top)',
       }}

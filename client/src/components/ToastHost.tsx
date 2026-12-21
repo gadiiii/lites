@@ -13,7 +13,7 @@ import { useShowStore, type Toast } from '../store/useShowStore.js';
 const KIND_BORDER: Record<Toast['kind'], string> = {
   error: T.danger,
   success: T.success,
-  info: T.accent,
+  info: T.select,
 };
 
 export default function ToastHost() {
@@ -63,7 +63,7 @@ function ToastItem({ toast }: { toast: Toast }) {
         boxShadow: T.shadow.md,
         padding: '10px 14px',
         fontFamily: T.font,
-        fontSize: 12,
+        fontSize: 13,
         color: T.text,
         lineHeight: 1.4,
       }}

@@ -119,7 +119,7 @@ export default function SimplePage() {
 
   const sorted = [...config.tiles].sort((a, b) => a.order - b.order);
 
-  const statusColor = status === 'connected' ? T.success : status === 'connecting' ? T.accent : T.danger;
+  const statusColor = status === 'connected' ? T.success : status === 'connecting' ? T.select : T.danger;
 
   return (
     <div style={{
@@ -128,7 +128,7 @@ export default function SimplePage() {
       background: T.bg,
       display: 'flex',
       flexDirection: 'column',
-      fontFamily: 'system-ui, -apple-system, sans-serif',
+      fontFamily: T.font,
       overflow: 'hidden',
       userSelect: 'none',
       WebkitUserSelect: 'none',
@@ -169,7 +169,7 @@ export default function SimplePage() {
             textAlign: 'center',
             marginTop: 60,
           }}>
-            No tiles configured yet.{'\n'}Ask the admin to set up the Performer view.
+            No buttons here yet. Add them on the Performer page of the main app.
           </div>
         ) : (
           sorted.map((tile) => (
@@ -204,8 +204,8 @@ function SimpleTileButton({ tile, blackout, onTap, onFlashDown, onFlashUp }: Til
   const isBlackout = tile.type === 'blackout';
 
   const bg = pressed
-    ? lighten(tile.color ?? '#333', 0.15)
-    : tile.color ?? '#333';
+    ? lighten(tile.color ?? T.surface3, 0.15)
+    : tile.color ?? T.surface3;
 
   const handlePointerDown = (e: React.PointerEvent) => {
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -220,10 +220,8 @@ function SimpleTileButton({ tile, blackout, onTap, onFlashDown, onFlashUp }: Til
   };
 
   const label = isBlackout
-    ? (blackout ? 'BLACKOUT ON' : 'Blackout')
+    ? (blackout ? 'Blackout is on' : 'Blackout')
     : tile.label;
-
-  const icon = isBlackout ? '⬛' : isFlash ? '⚡' : null;
 
   return (
     <button
@@ -234,7 +232,8 @@ function SimpleTileButton({ tile, blackout, onTap, onFlashDown, onFlashUp }: Til
         aspectRatio: '1',
         background: isBlackout && blackout ? T.danger : bg,
         border: 'none',
-        borderRadius: 14,
+        fontFamily: T.font,
+        borderRadius: 10,
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
@@ -243,19 +242,14 @@ function SimpleTileButton({ tile, blackout, onTap, onFlashDown, onFlashUp }: Til
         padding: 12,
         transform: pressed ? 'scale(0.94)' : 'scale(1)',
         transition: 'transform 0.08s ease, background 0.08s ease',
-        boxShadow: pressed ? 'none' : '0 4px 12px rgba(0,0,0,0.4)',
         WebkitTapHighlightColor: 'transparent',
       }}
     >
-      {icon && (
-        <span style={{ fontSize: 26, lineHeight: 1, marginBottom: 4 }}>{icon}</span>
-      )}
       <span style={{
-        fontSize: 15,
-        fontWeight: 700,
-        color: '#fff',
+        fontSize: 19,
+        fontWeight: 600,
+        color: isLight(isBlackout && blackout ? T.danger : tile.color ?? T.surface3) ? T.onLight : '#fff',
         textAlign: 'center',
-        textShadow: '0 1px 3px rgba(0,0,0,0.6)',
         lineHeight: 1.25,
         wordBreak: 'break-word',
       }}>
@@ -266,6 +260,13 @@ function SimpleTileButton({ tile, blackout, onTap, onFlashDown, onFlashUp }: Til
 }
 
 // ── Colour helpers ─────────────────────────────────────────────────────────────
+
+/** Dark text reads better on this color than white does. */
+function isLight(hex: string): boolean {
+  const n = parseInt(hex.replace('#', ''), 16);
+  const lin = (v: number) => Math.pow(v / 255, 2.2);
+  return 0.2126 * lin((n >> 16) & 0xff) + 0.7152 * lin((n >> 8) & 0xff) + 0.0722 * lin(n & 0xff) > 0.2;
+}
 
 function lighten(hex: string, amount: number): string {
   const n = parseInt(hex.replace('#', ''), 16);

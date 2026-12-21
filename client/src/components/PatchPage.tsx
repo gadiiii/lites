@@ -92,14 +92,14 @@ function FixtureForm({
         </div>
       </div>
       {overlap && (
-        <div style={{ color: T.danger, fontSize: 11, marginTop: 6 }}>
+        <div style={{ color: T.danger, fontSize: 12, marginTop: 6 }}>
           ⚠ Address range overlaps another fixture
         </div>
       )}
       {profile && (
-        <div style={{ color: T.dim, fontSize: 11, fontFamily: T.mono, marginTop: 6 }}>
+        <div style={{ color: T.dim, fontSize: 12, fontFamily: T.font, marginTop: 6 }}>
           Channels {address}–{address + profile.channelCount - 1}
-          {' · '}{Object.entries(profile.params).map(([k, v]) => `${k}@${address + v}`).join(', ')}
+          {': '}{Object.entries(profile.params).map(([k, v]) => `${k}@${address + v}`).join(', ')}
         </div>
       )}
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
@@ -107,7 +107,7 @@ function FixtureForm({
           variant="primary"
           onClick={() => { if (name && profileId && !overlap) onSave(name, address, profileId); }}
         >
-          {editFixture ? 'Save Changes' : 'Add Fixture'}
+          {editFixture ? 'Save Changes' : 'Add fixture'}
         </Btn>
         <Btn variant="ghost" onClick={onCancel}>Cancel</Btn>
       </div>
@@ -115,7 +115,7 @@ function FixtureForm({
   );
 }
 
-// ── Add Profile form ──────────────────────────────────────────────────────────
+// ── Add profile form ──────────────────────────────────────────────────────────
 function ProfileForm({ onSave, onCancel }: {
   onSave: (name: string, channelCount: number, params: Record<string, number>) => void;
   onCancel: () => void;
@@ -147,7 +147,7 @@ function ProfileForm({ onSave, onCancel }: {
   return (
     <div style={{ background: T.surface2, borderRadius: T.radius, padding: 16, marginBottom: 12 }}>
       <div style={{ marginBottom: 12 }}>
-        <Label as="span">Profile Name</Label>
+        <Label as="span">Profile name</Label>
         <Input
           style={{ width: 200, boxSizing: 'border-box' }}
           value={name}
@@ -164,7 +164,7 @@ function ProfileForm({ onSave, onCancel }: {
               onChange={(e) => updateParam(i, 'key', e.target.value)}
               placeholder="param name"
             />
-            <span style={{ color: T.dim, fontSize: 12 }}>→ offset</span>
+            <span style={{ color: T.dim, fontSize: 13 }}>at offset</span>
             <Input
               style={{ width: 60 }}
               type="number"
@@ -177,12 +177,12 @@ function ProfileForm({ onSave, onCancel }: {
           </div>
         ))}
       </div>
-      <Btn variant="ghost" style={{ marginTop: 8 }} onClick={addParam}>+ Add Channel</Btn>
-      <div style={{ color: T.dim, fontSize: 11, fontFamily: T.mono, marginTop: 6 }}>
+      <Btn variant="ghost" style={{ marginTop: 8 }} onClick={addParam}>+ Add channel</Btn>
+      <div style={{ color: T.dim, fontSize: 12, fontFamily: T.font, marginTop: 6 }}>
         {channelCount} channel{channelCount !== 1 ? 's' : ''}
       </div>
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-        <Btn variant="primary" onClick={handleSave}>Add Profile</Btn>
+        <Btn variant="primary" onClick={handleSave}>Add profile</Btn>
         <Btn variant="ghost" onClick={onCancel}>Cancel</Btn>
       </div>
     </div>
@@ -245,10 +245,9 @@ export default function PatchPage({ ws }: Props) {
 
   const colHead: React.CSSProperties = {
     color: T.dim,
-    fontSize: 10,
-    fontFamily: T.mono,
-    textTransform: 'uppercase',
-    letterSpacing: '0.06em',
+    fontSize: 12,
+    fontFamily: T.font,
+
     padding: '6px 12px',
     borderBottom: `1px solid ${T.border}`,
     textAlign: 'left',
@@ -267,11 +266,11 @@ export default function PatchPage({ ws }: Props) {
 
   const rightToolbar = rightTab === 'fixtures' ? (
     <Btn variant="primary" size="sm" onClick={() => { setShowAddFixture(!showAddFixture); setEditFixtureId(null); }}>
-      + Add Fixture
+      + Add fixture
     </Btn>
   ) : (
     <Btn variant="primary" size="sm" onClick={() => ws.send({ type: 'addGroup', name: 'New Group', fixtureIds: [] })}>
-      + Add Group
+      + Add group
     </Btn>
   );
 
@@ -295,7 +294,7 @@ export default function PatchPage({ ws }: Props) {
           alignItems: 'center',
           justifyContent: 'space-between',
         }}>
-          <span style={{ fontFamily: T.mono, fontSize: 11, color: T.muted, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+          <span style={{ fontFamily: T.font, fontSize: 12, color: T.muted, }}>
             Profiles
           </span>
           <div style={{ display: 'flex', gap: 6 }}>
@@ -327,9 +326,9 @@ export default function PatchPage({ ws }: Props) {
                 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                     <div>
-                      <div style={{ fontWeight: 500, fontSize: 13, color: T.text }}>{p.name}</div>
-                      <div style={{ fontFamily: T.mono, fontSize: 10, color: T.dim, marginTop: 2 }}>
-                        {p.channelCount}ch · {Object.entries(p.params).map(([k, v]) => `${k}:${v}`).join(' · ')}
+                      <div style={{ fontWeight: 500, fontSize: 14, color: T.text }}>{p.name}</div>
+                      <div style={{ fontFamily: T.font, fontSize: 12, color: T.dim, marginTop: 2 }}>
+                        {p.channelCount} channels: {Object.entries(p.params).map(([k, v]) => `${k}:${v}`).join(', ')}
                       </div>
                     </div>
                     <Btn
@@ -373,7 +372,7 @@ export default function PatchPage({ ws }: Props) {
           )}
 
           {sortedFixtures.length === 0 && !showAddFixture ? (
-            <EmptyState message='No fixtures patched.' detail='Click "+ Add Fixture" to get started.' />
+            <EmptyState message='No fixtures patched.' detail='Click "+ Add fixture" to get started.' />
           ) : (
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
@@ -382,7 +381,7 @@ export default function PatchPage({ ws }: Props) {
                   <th style={colHead}>Name</th>
                   <th style={colHead}>Profile</th>
                   <th style={colHead}>Channels</th>
-                  {!compact && <th style={colHead}>Stage Pos</th>}
+                  {!compact && <th style={colHead}>Position</th>}
                   <th style={{ ...colHead, textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
@@ -410,18 +409,18 @@ export default function PatchPage({ ws }: Props) {
 
                   return (
                     <tr key={f.id} style={{ background: T.bg }}>
-                      <td style={{ ...cell, fontFamily: T.mono, color: T.accent, fontSize: 12 }}>
+                      <td style={{ ...cell, fontFamily: T.font, color: T.text, fontSize: 13 }}>
                         {f.address}
                       </td>
                       <td style={{ ...cell, fontWeight: 500 }}>{f.name}</td>
-                      <td style={{ ...cell, color: T.muted, fontSize: 12 }}>
+                      <td style={{ ...cell, color: T.muted, fontSize: 13 }}>
                         {profile?.name ?? <span style={{ color: T.danger }}>Missing!</span>}
                       </td>
-                      <td style={{ ...cell, fontFamily: T.mono, color: T.dim, fontSize: 11 }}>
+                      <td style={{ ...cell, fontFamily: T.font, color: T.dim, fontSize: 12 }}>
                         {f.address}–{chEnd} ({profile?.channelCount ?? '?'}ch)
                       </td>
                       {!compact && (
-                        <td style={{ ...cell, fontFamily: T.mono, color: T.dim, fontSize: 11 }}>
+                        <td style={{ ...cell, fontFamily: T.font, color: T.dim, fontSize: 12 }}>
                           {pos ? `${Math.round(pos.x)}, ${Math.round(pos.y)}` : '–'}
                         </td>
                       )}
@@ -466,7 +465,7 @@ function GroupsPanel({ groups, fixtures, ws }: {
   return (
     <div style={{ flex: 1, overflowY: 'auto', padding: 12 }}>
       {sortedGroups.length === 0 ? (
-        <EmptyState message='No groups defined.' detail='Click "+ Add Group" to create one.' />
+        <EmptyState message='No groups defined.' detail='Click "+ Add group" to create one.' />
       ) : (
         sortedGroups.map((g) => (
           <div key={g.id} style={{
@@ -517,8 +516,8 @@ function GroupsPanel({ groups, fixtures, ws }: {
             ) : (
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <div>
-                  <div style={{ fontWeight: 500, fontSize: 13, color: T.text }}>{g.name}</div>
-                  <div style={{ fontSize: 11, color: T.muted, marginTop: 2 }}>
+                  <div style={{ fontWeight: 500, fontSize: 14, color: T.text }}>{g.name}</div>
+                  <div style={{ fontSize: 12, color: T.muted, marginTop: 2 }}>
                     {g.fixtureIds.length === 0
                       ? 'No fixtures'
                       : g.fixtureIds.map((id) => fixtures[id]?.name ?? id).join(', ')}

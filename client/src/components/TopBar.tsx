@@ -112,8 +112,7 @@ export default function TopBar({ ws }: Props) {
         style={{
           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
           border: `1px solid ${T.border2}`, borderRadius: T.radiusSm,
-          color: T.muted, fontFamily: T.mono, fontSize: 10, fontWeight: 600,
-          letterSpacing: '0.06em', textTransform: 'uppercase',
+          color: T.textSub, fontFamily: T.font, fontSize: 12, fontWeight: 600, lineHeight: 1.4,
           padding: '3px 8px', cursor: 'pointer', userSelect: 'none', flexShrink: 0,
         }}
       >
@@ -143,8 +142,8 @@ export default function TopBar({ ws }: Props) {
       onClick={handleShutdown}
       title={shutdownArmed ? 'Click again to confirm shutdown' : 'Shut down the lites server'}
     >
-      <span style={{ fontSize: 13, lineHeight: 1 }}>⏻</span>
-      {shutdownArmed ? 'Confirm?' : 'Off'}
+      <span style={{ fontSize: 14, lineHeight: 1 }}>⏻</span>
+      {shutdownArmed ? 'Confirm' : 'Shut down'}
     </Btn>
   );
 
@@ -168,12 +167,10 @@ export default function TopBar({ ws }: Props) {
       {/* Logo */}
       <span
         style={{
-          fontFamily: T.mono,
+          fontFamily: T.font,
           fontWeight: 700,
           fontSize: 14,
-          letterSpacing: '0.12em',
           color: T.text,
-          textTransform: 'lowercase',
         }}
       >
         lites
@@ -193,13 +190,12 @@ export default function TopBar({ ws }: Props) {
             height: 7,
             borderRadius: '50%',
             background: connected ? T.success : T.danger,
-            boxShadow: connected ? `0 0 6px ${T.success}` : 'none',
             flexShrink: 0,
           }}
         />
         {(!compact || !connected) && (
-          <span style={{ fontFamily: T.mono, fontSize: 11, color: connected ? T.muted : T.danger }}>
-            {connected ? 'connected' : 'reconnecting…'}
+          <span style={{ fontFamily: T.font, fontSize: 12, color: connected ? T.muted : T.danger }}>
+            {connected ? 'Connected' : 'Reconnecting…'}
           </span>
         )}
       </div>
@@ -219,12 +215,10 @@ export default function TopBar({ ws }: Props) {
         {vp !== 'narrow' && (
           <span
             style={{
-              fontFamily: T.mono,
-              fontSize: 10,
+              fontFamily: T.font,
+              fontSize: 12,
               fontWeight: 600,
-              letterSpacing: '0.12em',
-              color: masterDimmer < 255 ? T.accent : T.dim,
-              textTransform: 'uppercase',
+              color: T.textSub,
             }}
           >
             Master
@@ -244,7 +238,7 @@ export default function TopBar({ ws }: Props) {
             style={{
               width: vp === 'narrow' ? '100%' : 100,
               height: 4,
-              accentColor: masterDimmer < 255 ? T.accent : T.muted,
+              accentColor: T.accent,
               cursor: 'pointer',
             }}
           />
@@ -253,9 +247,9 @@ export default function TopBar({ ws }: Props) {
         {/* Numeric readout */}
         <span
           style={{
-            fontFamily: T.mono,
-            fontSize: 11,
-            color: masterDimmer < 255 ? T.accent : T.muted,
+            fontFamily: T.font,
+            fontSize: 12,
+            color: T.text,
             minWidth: 32,
             textAlign: 'right',
           }}
@@ -281,16 +275,14 @@ export default function TopBar({ ws }: Props) {
           borderRadius: T.radiusSm,
           border: `1px solid ${blackout ? T.danger : T.border2}`,
           flexShrink: 0,
-          background: blackout ? 'rgba(229,57,53,0.15)' : 'transparent',
-          color: blackout ? '#ff6b6b' : T.muted,
-          fontFamily: T.mono,
+          background: blackout ? T.danger : 'transparent',
+          color: blackout ? T.onLight : T.text,
+          fontFamily: T.font,
           fontWeight: 600,
-          fontSize: 11,
-          letterSpacing: '0.08em',
-          textTransform: 'uppercase',
+          fontSize: 12,
+
           cursor: 'pointer',
           transition: 'all 0.12s ease',
-          boxShadow: blackout ? `0 0 16px ${T.dangerGlow}` : 'none',
         }}
       >
         <span
@@ -298,11 +290,11 @@ export default function TopBar({ ws }: Props) {
             width: 8,
             height: 8,
             borderRadius: 1,
-            background: blackout ? T.danger : T.faint,
+            background: blackout ? T.onLight : T.danger,
             transition: 'background 0.12s',
           }}
         />
-        {vp === 'narrow' ? 'B/O' : 'Blackout'}
+        {'Blackout'}
       </button>
 
       {/* Undo stays visible (except on phones, where it's in the menu) */}

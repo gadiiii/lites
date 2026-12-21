@@ -72,9 +72,9 @@ export default function Slider({ label, value, min = 0, max, display, curve = 1,
   const text = display ?? String(value);
   return (
     <div style={{ minWidth: 0 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 5, fontSize: 12 }}>
-        <span style={{ color: T.muted }}>{label}</span>
-        <span style={{ color: T.text, fontFamily: T.mono }}>{text}</span>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 5, fontSize: 13 }}>
+        <span style={{ color: T.textSub }}>{label}</span>
+        <span style={{ color: T.text, fontFamily: T.font }}>{text}</span>
       </div>
       <div
         ref={ref}
@@ -91,13 +91,13 @@ export default function Slider({ label, value, min = 0, max, display, curve = 1,
         onPointerCancel={() => { start.current = null; }}
         onKeyDown={onKeyDown}
         style={{
-          position: 'relative', height: coarse ? 40 : 28, borderRadius: 6, overflow: 'hidden',
+          position: 'relative', height: coarse ? 40 : 28, borderRadius: T.radiusSm, overflow: 'hidden',
           background: track ?? T.surface3, border: `1px solid ${T.border2}`,
           cursor: 'ew-resize', touchAction: 'pan-y', userSelect: 'none',
         }}
       >
         {!track && (
-          <div style={{ position: 'absolute', inset: 0, right: 'auto', width: `${pct}%`, background: `linear-gradient(to right, ${T.accent}66, ${T.accent}bb)` }} />
+          <div style={{ position: 'absolute', inset: 0, right: 'auto', width: `${pct}%`, background: '#5878bd' }} />
         )}
         <div style={{
           position: 'absolute', top: 3, bottom: 3, left: `clamp(2px, calc(${pct}% - 2px), calc(100% - 6px))`,

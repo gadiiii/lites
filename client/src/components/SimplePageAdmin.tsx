@@ -48,7 +48,7 @@ function newTile(order: number): SimpleTile {
   return {
     id: Math.random().toString(36).slice(2, 10),
     type: 'preset',
-    label: 'New Tile',
+    label: 'New tile',
     color: PRESET_COLORS[order % PRESET_COLORS.length],
     order,
   };
@@ -142,7 +142,7 @@ export default function SimplePageAdmin({ ws }: Props) {
 
         {/* Header */}
         <div style={{ padding: '14px 16px', borderBottom: `1px solid ${T.border}`, flexShrink: 0 }}>
-          <div style={{ fontWeight: 700, fontSize: 13, color: T.text, marginBottom: 12 }}>Performer View</div>
+          <div style={{ fontWeight: 700, fontSize: 14, color: T.text, marginBottom: 12 }}>Performer page</div>
 
           {/* Performer URL + QR code */}
           <div style={{
@@ -156,9 +156,9 @@ export default function SimplePageAdmin({ ws }: Props) {
             alignItems: 'flex-start',
           }}>
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 10, fontFamily: T.mono, color: T.dim, marginBottom: 3, textTransform: 'uppercase', letterSpacing: '0.1em' }}>Performer URL</div>
+              <div style={{ fontSize: 12, fontFamily: T.font, color: T.dim, marginBottom: 3, }}>Performer URL</div>
               <a href={simpleUrl} target="_blank" rel="noreferrer"
-                style={{ display: 'block', fontSize: 12, fontFamily: T.mono, color: T.accent, textDecoration: 'none', wordBreak: 'break-all' }}>
+                style={{ display: 'block', fontSize: 13, fontFamily: T.font, color: T.text, textDecoration: 'none', wordBreak: 'break-all' }}>
                 {simpleUrl}
               </a>
               {isLoopback && lan && lan.ips.length > 1 && (
@@ -166,14 +166,14 @@ export default function SimplePageAdmin({ ws }: Props) {
                   value={ipIdx}
                   onChange={(e) => setIpIdx(Number(e.target.value))}
                   aria-label="Network address"
-                  style={{ display: 'block', marginTop: 6, background: T.surface, color: T.text, border: `1px solid ${T.border2}`, borderRadius: T.radiusSm, fontFamily: T.mono, fontSize: 11, padding: '3px 6px' }}
+                  style={{ display: 'block', marginTop: 6, background: T.surface, color: T.text, border: `1px solid ${T.border2}`, borderRadius: T.radiusSm, fontFamily: T.font, fontSize: 12, padding: '3px 6px' }}
                 >
                   {lan.ips.map((ip, i) => <option key={ip} value={i}>{ip}</option>)}
                 </select>
               )}
-              <div style={{ fontSize: 10, color: T.dim, marginTop: 6 }}>
+              <div style={{ fontSize: 12, color: T.dim, marginTop: 6 }}>
                 {isLoopback && !lan?.ips.length
-                  ? 'No network found — connect this computer to Wi-Fi to use a phone'
+                  ? 'No network found. Connect this computer to Wi-Fi to use a phone'
                   : 'Scan to open on a phone or tablet on the same network'}
               </div>
             </div>
@@ -181,7 +181,7 @@ export default function SimplePageAdmin({ ws }: Props) {
           </div>
 
           {/* Title */}
-          <Label as="label">Page Title</Label>
+          <Label as="label">Page title</Label>
           <Input
             value={config.title}
             onChange={(e) => setTitle(e.target.value)}
@@ -194,7 +194,7 @@ export default function SimplePageAdmin({ ws }: Props) {
             {([2, 3, 4] as const).map((n) => (
               <Btn
                 key={n}
-                variant={config.columns === n ? 'primary' : 'ghost'}
+                variant={config.columns === n ? 'active' : 'ghost'}
                 onClick={() => setColumns(n)}
                 style={{ flex: 1 }}
               >{n}</Btn>
@@ -202,7 +202,7 @@ export default function SimplePageAdmin({ ws }: Props) {
           </div>
 
           {/* Default transition — applied to preset/scene tiles unless overridden */}
-          <Label as="label">Default Transition</Label>
+          <Label as="label">Default transition</Label>
           <Select
             value={String(config.defaultFadeMs ?? 0)}
             onChange={(e) => save({ ...config, defaultFadeMs: Number(e.target.value) })}
@@ -218,8 +218,8 @@ export default function SimplePageAdmin({ ws }: Props) {
         {/* Tile list */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '8px 12px' }}>
           {sorted.length === 0 && (
-            <div style={{ color: T.dim, fontSize: 12, textAlign: 'center', marginTop: 24 }}>
-              No tiles yet. Click + Add Tile.
+            <div style={{ color: T.dim, fontSize: 13, textAlign: 'center', marginTop: 24 }}>
+              No tiles yet. Click + Add tile.
             </div>
           )}
           {sorted.map((tile, idx) => (
@@ -233,7 +233,7 @@ export default function SimplePageAdmin({ ws }: Props) {
                 padding: '7px 10px',
                 marginBottom: 4,
                 borderRadius: T.radiusSm,
-                border: `1px solid ${editing === tile.id ? T.accent : T.border}`,
+                border: `1px solid ${editing === tile.id ? T.select : T.border}`,
                 background: editing === tile.id ? 'rgba(255,204,0,0.05)' : T.surface2,
                 cursor: 'pointer',
               }}
@@ -241,8 +241,8 @@ export default function SimplePageAdmin({ ws }: Props) {
               {/* Color dot */}
               <div style={{ width: 14, height: 14, borderRadius: 3, background: tile.color ?? T.muted, flexShrink: 0 }} />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 12, color: T.text, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tile.label}</div>
-                <div style={{ fontSize: 10, color: T.dim, fontFamily: T.mono }}>{tile.type}</div>
+                <div style={{ fontSize: 13, color: T.text, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tile.label}</div>
+                <div style={{ fontSize: 12, color: T.dim, fontFamily: T.font }}>{tile.type}</div>
               </div>
               {/* Move up/down */}
               <Btn size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); moveTile(tile.id, -1); }} disabled={idx === 0} style={{ padding: '2px 5px' }}>▲</Btn>
@@ -257,8 +257,8 @@ export default function SimplePageAdmin({ ws }: Props) {
           <Btn
             variant="ghost"
             onClick={addTile}
-            style={{ width: '100%', justifyContent: 'center', border: `1px dashed ${T.border2}`, color: T.accent }}
-          >+ Add Tile</Btn>
+            style={{ width: '100%', justifyContent: 'center', border: `1px dashed ${T.border2}`, color: T.textSub }}
+          >+ Add tile</Btn>
         </div>
       </div>
 
@@ -272,7 +272,7 @@ export default function SimplePageAdmin({ ws }: Props) {
             onChange={(changes) => updateTile(editingTile.id, changes)}
           />
         ) : (
-          <div style={{ color: T.dim, fontSize: 12, marginTop: 24, textAlign: 'center' }}>
+          <div style={{ color: T.dim, fontSize: 13, marginTop: 24, textAlign: 'center' }}>
             Select a tile to edit it.
           </div>
         )}
@@ -280,8 +280,8 @@ export default function SimplePageAdmin({ ws }: Props) {
 
       {/* ── Right: live preview ──────────────────────────────────────────── */}
       <div style={{ flex: 1, overflowY: 'auto', background: T.bg, padding: 20 }}>
-        <div style={{ fontSize: 11, fontFamily: T.mono, color: T.dim, marginBottom: 12, textTransform: 'uppercase', letterSpacing: '0.1em' }}>
-          Preview — {config.title}
+        <div style={{ fontSize: 12, fontFamily: T.font, color: T.dim, marginBottom: 12, }}>
+          Preview
         </div>
         <div style={{
           display: 'grid',
@@ -311,7 +311,7 @@ interface TileEditorProps {
 function TileEditor({ tile, presets, cuelists, onChange }: TileEditorProps) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div style={{ fontWeight: 700, fontSize: 12, color: T.text }}>Edit Tile</div>
+      <div style={{ fontWeight: 700, fontSize: 13, color: T.text }}>Edit tile</div>
 
       {/* Label */}
       <div>
@@ -386,7 +386,7 @@ function TileEditor({ tile, presets, cuelists, onChange }: TileEditorProps) {
 
       {/* Color */}
       <div>
-        <Label>Button Color</Label>
+        <Label>Button color</Label>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
           {PRESET_COLORS.map((c) => (
             <button
@@ -408,7 +408,7 @@ function TileEditor({ tile, presets, cuelists, onChange }: TileEditorProps) {
           value={tile.color ?? ''}
           onChange={(e) => onChange({ color: e.target.value })}
           placeholder="#rrggbb"
-          style={{ width: '100%', boxSizing: 'border-box', fontFamily: T.mono }}
+          style={{ width: '100%', boxSizing: 'border-box', fontFamily: T.font }}
         />
       </div>
     </div>
@@ -441,13 +441,8 @@ function PreviewTile({ tile }: { tile: SimpleTile }) {
         wordBreak: 'break-word',
         lineHeight: 1.2,
       }}>
-        {tile.type === 'blackout' ? '⬛' : tile.type === 'flash' ? '⚡' : tile.label}
+        {tile.label}
       </div>
-      {tile.type !== 'blackout' && tile.type !== 'flash' && (
-        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.6)', marginTop: 4, fontFamily: 'monospace' }}>
-          {tile.label}
-        </div>
-      )}
     </div>
   );
 }

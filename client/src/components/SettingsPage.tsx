@@ -7,8 +7,8 @@ import { useWebSocket } from '../ws/useWebSocket.js';
 type SettingsTab = 'patch' | 'midi';
 
 const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
-  { id: 'patch', label: 'Patch & Profiles'  },
-  { id: 'midi',  label: 'MIDI / OSC / DMX'  },
+  { id: 'patch', label: 'Patch'  },
+  { id: 'midi',  label: 'Connections'  },
 ];
 
 interface Props {

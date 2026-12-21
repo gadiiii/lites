@@ -47,14 +47,14 @@ export function TapButton({ ws, large, showBpm }: { ws: Ws; large?: boolean; sho
       style={{
         display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8, flexShrink: 0,
         minHeight: large ? 48 : coarse ? 36 : 26, minWidth: large ? 110 : undefined, padding: large ? '0 20px' : '0 10px',
-        border: `1px solid ${large ? T.accent : T.border2}`, borderRadius: large ? T.radius : T.radiusSm,
-        background: large ? T.accentDim : 'transparent', color: large ? T.text : T.muted,
-        fontFamily: T.mono, fontSize: large ? 14 : 11, fontWeight: 600, letterSpacing: '0.08em',
+        border: `1px solid ${large ? T.select : T.border2}`, borderRadius: large ? T.radius : T.radiusSm,
+        background: large ? T.surface3 : 'transparent', color: large ? T.text : T.textSub,
+        fontFamily: T.font, fontSize: large ? 17 : 13, fontWeight: 600,
         cursor: 'pointer', touchAction: 'manipulation', userSelect: 'none',
       }}
     >
       <BeatDot />
-      TAP
+      Tap
       {showBpm && <span style={{ color: T.text }}>{fmt(bpm)}</span>}
     </button>
   );
@@ -90,9 +90,9 @@ export function TempoBar({ ws }: { ws: Ws }) {
           onChange={(e) => setText(e.target.value)}
           onBlur={commit}
           onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-          style={{ width: 78, textAlign: 'center', fontFamily: T.mono, fontSize: 18, fontWeight: 600, padding: '2px 4px' }}
+          style={{ width: 78, textAlign: 'center', fontFamily: T.font, fontSize: 18, fontWeight: 600, padding: '2px 4px' }}
         />
-        <span style={{ fontSize: 11, color: T.muted }}>BPM</span>
+        <span style={{ fontSize: 12, color: T.muted }}>BPM</span>
       </label>
       <Btn onClick={() => nudge(1)} aria-label="Faster by 1 BPM" style={step}>+</Btn>
       <div style={{ marginLeft: 'auto' }}><TapButton ws={ws} large /></div>

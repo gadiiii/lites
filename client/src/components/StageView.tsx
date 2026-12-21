@@ -15,7 +15,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Stage, Layer, Rect, Image as KonvaImage } from 'react-konva';
 import type { KonvaEventObject } from 'konva/lib/Node';
 import { useShowStore } from '../store/useShowStore.js';
-import FixtureCircle from './FixtureCircle.js';
+import FixtureCircle, { LightPool } from './FixtureCircle.js';
 import { T } from '../theme.js';
 import { Btn } from '../ui.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
@@ -217,7 +217,7 @@ export default function StageView({ ws, onShowFixtures }: Props) {
       const { url } = await res.json() as { url: string };
       ws.send({ type: 'setStageBackground', background: { url, opacity: stageBackground?.opacity ?? 0.5 } });
     } catch {
-      addToast('error', 'Background upload failed — is the server running?');
+      addToast('error', "Couldn't upload the image. Check that the lites server is running.");
     }
   }, [ws, stageBackground?.opacity, addToast]);
 
@@ -234,6 +234,10 @@ export default function StageView({ ws, onShowFixtures }: Props) {
     height: size.height / view.scale,
   };
 
+  // Canvas text doesn't pick up a web font by itself: redraw once it has loaded
+  const [fontReady, setFontReady] = useState(false);
+  useEffect(() => { void document.fonts.load(`500 13px ${T.font}`).then(() => setFontReady(true)); }, []);
+
   return (
     <div
       ref={containerRef}
@@ -243,8 +247,8 @@ export default function StageView({ ws, onShowFixtures }: Props) {
       style={{
         flex: 1,
         overflow: 'hidden',
-        background: T.bg,
-        outline: dropActive ? `2px dashed ${T.accent}` : 'none',
+        background: T.stage,
+        outline: dropActive ? `2px dashed ${T.select}` : 'none',
         outlineOffset: -2,
         position: 'relative',
       }}
@@ -274,7 +278,7 @@ export default function StageView({ ws, onShowFixtures }: Props) {
             x={bgRect.x} y={bgRect.y}
             width={bgRect.width}
             height={bgRect.height}
-            fill={T.bg}
+            fill={T.stage}
           />
 
           {/* Stage-plot underlay (world coords — pans/zooms with fixtures) */}
@@ -287,8 +291,13 @@ export default function StageView({ ws, onShowFixtures }: Props) {
             />
           )}
 
+        </Layer>
+        <Layer listening={false}>
+          {fixtureIds.map((id) => <LightPool key={id} fixtureId={id} />)}
+        </Layer>
+        <Layer>
           {fixtureIds.map((id) => (
-            <FixtureCircle key={id} fixtureId={id} ws={ws} />
+            <FixtureCircle key={fontReady ? id : `${id}-fallback`} fixtureId={id} zoom={view.scale} ws={ws} />
           ))}
         </Layer>
       </Stage>
@@ -299,10 +308,10 @@ export default function StageView({ ws, onShowFixtures }: Props) {
           style={{
             position: 'absolute', top: 8, left: 8,
             background: T.surface, boxShadow: T.shadow.sm,
-            color: selectedCount ? T.accent : T.text, borderColor: selectedCount ? T.accent : T.border2,
+            color: T.text, borderColor: selectedCount ? T.select : T.border2,
           }}
         >
-          ☰ Fixtures{selectedCount ? ` · ${selectedCount}` : ''}
+          Fixtures{selectedCount ? ` (${selectedCount})` : ''}
         </Btn>
       )}
 
@@ -322,11 +331,11 @@ export default function StageView({ ws, onShowFixtures }: Props) {
           boxShadow: T.shadow.sm,
         }}
       >
-        <span style={{ fontFamily: T.mono, fontSize: 10, color: T.muted, minWidth: 34, textAlign: 'right' }}>
+        <span style={{ fontFamily: T.font, fontSize: 12, color: T.muted, minWidth: 34, textAlign: 'right' }}>
           {Math.round(view.scale * 100)}%
         </span>
         <Btn size="sm" variant="ghost" onClick={resetView} title="Fit all fixtures (or double-click the stage)">Fit</Btn>
-        <Btn size="sm" variant="ghost" onClick={() => fileRef.current?.click()} title="Upload a stage-plot background image">BG</Btn>
+        <Btn size="sm" variant="ghost" onClick={() => fileRef.current?.click()} title="Upload a stage-plot background image">Image</Btn>
         {stageBackground && (
           <>
             <input
@@ -337,7 +346,7 @@ export default function StageView({ ws, onShowFixtures }: Props) {
               value={stageBackground.opacity}
               onChange={(e) => setBgOpacity(Number(e.target.value))}
               title="Background opacity"
-              style={{ width: 60, accentColor: T.accent }}
+              style={{ width: 60, accentColor: T.select }}
             />
             <Btn
               size="sm"

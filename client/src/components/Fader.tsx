@@ -72,7 +72,7 @@ export default function Fader({ value, max = 255, onChange, color = T.accent, wi
         width,
         flex: 1,
         minHeight: 80,
-        borderRadius: 6,
+        borderRadius: T.radiusSm,
         background: T.surface3,
         border: `1px solid ${T.border2}`,
         overflow: 'hidden',
@@ -86,7 +86,7 @@ export default function Fader({ value, max = 255, onChange, color = T.accent, wi
         style={{
           position: 'absolute', left: 0, right: 0, bottom: 0,
           height: `${pct}%`,
-          background: `linear-gradient(to top, ${color}cc, ${color}77)`,
+          background: color, opacity: 0.85,
         }}
       />
       {/* Thumb line */}

@@ -5,6 +5,7 @@
  */
 import React from 'react';
 import { T } from '../theme.js';
+import { fixtureLight, rgb } from '../light.js';
 import { Label, Btn } from '../ui.js';
 import { useShowStore } from '../store/useShowStore.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
@@ -83,7 +84,7 @@ export default function FixtureList({ ws: _ws, drawer = false, onClose }: Props)
             </>
           )}
         </div>
-        {coarse && <div style={{ fontFamily: T.mono, fontSize: 10, color: T.dim, marginTop: 4 }}>Tap to add or remove</div>}
+        {coarse && <div style={{ fontFamily: T.font, fontSize: 12, color: T.dim, marginTop: 4 }}>Tap to add or remove</div>}
       </div>
 
       {/* Groups */}
@@ -97,15 +98,15 @@ export default function FixtureList({ ws: _ws, drawer = false, onClose }: Props)
               style={{
                 padding: `${coarse ? 11 : 5}px 14px`,
                 cursor: 'pointer',
-                borderLeft: `2px solid ${selectedGroupId === g.id ? T.accent : 'transparent'}`,
-                background: selectedGroupId === g.id ? T.surface2 : 'transparent',
+                borderLeft: `2px solid ${selectedGroupId === g.id ? T.select : 'transparent'}`,
+                background: selectedGroupId === g.id ? T.selectDim : 'transparent',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
               }}
             >
-              <span style={{ fontSize: 12, color: selectedGroupId === g.id ? T.text : T.muted }}>{g.name}</span>
-              <span style={{ fontFamily: T.mono, fontSize: 10, color: T.dim }}>{g.fixtureIds.length}</span>
+              <span style={{ fontSize: 13, color: selectedGroupId === g.id ? T.text : T.muted }}>{g.name}</span>
+              <span style={{ fontFamily: T.font, fontSize: 12, color: T.dim }}>{g.fixtureIds.length}</span>
             </div>
           ))}
         </div>
@@ -117,8 +118,8 @@ export default function FixtureList({ ws: _ws, drawer = false, onClose }: Props)
           <div
             style={{
               padding: '20px 14px',
-              fontFamily: T.mono,
-              fontSize: 11,
+              fontFamily: T.font,
+              fontSize: 12,
               color: T.dim,
               textAlign: 'center',
             }}
@@ -168,9 +169,7 @@ const FixtureRow = React.memo(function FixtureRow({ fixtureId, selected, blackou
   const chEnd = fixture.address + (profile?.channelCount ?? 1) - 1;
 
   // Swatch colour — black out when blackout active
-  const swatchColor = blackout
-    ? '#111'
-    : `rgb(${Math.round(p.red * p.dimmer / 255)},${Math.round(p.green * p.dimmer / 255)},${Math.round(p.blue * p.dimmer / 255)})`;
+  const swatchColor = rgb(fixtureLight(params, profile, blackout));
 
   return (
     <div
@@ -186,28 +185,25 @@ const FixtureRow = React.memo(function FixtureRow({ fixtureId, selected, blackou
         gap: 10,
         padding: `${pad}px 14px`,
         cursor: 'grab',
-        borderLeft: `2px solid ${selected ? T.accent : 'transparent'}`,
-        background: selected ? T.surface2 : 'transparent',
+        borderLeft: `2px solid ${selected ? T.select : 'transparent'}`,
+        background: selected ? T.selectDim : 'transparent',
         transition: 'background 0.1s',
       }}
     >
       {/* Drag handle */}
       <span
         title="Drag to position on stage"
-        style={{ color: T.dim, fontSize: 11, flexShrink: 0, lineHeight: 1, userSelect: 'none' }}
+        style={{ color: T.dim, fontSize: 12, flexShrink: 0, lineHeight: 1, userSelect: 'none' }}
       >⠿</span>
       {/* Colour swatch */}
       <div
         style={{
-          width: 12,
-          height: 12,
-          borderRadius: 3,
+          width: 16,
+          height: 16,
+          borderRadius: '50%',
           background: swatchColor,
           border: `1px solid ${T.border2}`,
           flexShrink: 0,
-          boxShadow: !blackout && p.dimmer > 20
-            ? `0 0 6px rgb(${p.red},${p.green},${p.blue})`
-            : 'none',
         }}
       />
 
@@ -215,8 +211,8 @@ const FixtureRow = React.memo(function FixtureRow({ fixtureId, selected, blackou
       <span
         style={{
           fontFamily: T.font,
-          fontSize: 13,
-          color: selected ? T.text : T.muted,
+          fontSize: 14,
+          color: selected ? T.text : T.textSub,
           flex: 1,
           overflow: 'hidden',
           textOverflow: 'ellipsis',
@@ -230,8 +226,8 @@ const FixtureRow = React.memo(function FixtureRow({ fixtureId, selected, blackou
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
         <span
           style={{
-            fontFamily: T.mono,
-            fontSize: 10,
+            fontFamily: T.font,
+            fontSize: 12,
             color: blackout ? T.dim : (p.dimmer > 0 ? T.muted : T.dim),
           }}
         >
@@ -239,8 +235,8 @@ const FixtureRow = React.memo(function FixtureRow({ fixtureId, selected, blackou
         </span>
         <span
           style={{
-            fontFamily: T.mono,
-            fontSize: 10,
+            fontFamily: T.font,
+            fontSize: 12,
             color: T.dim,
           }}
         >
