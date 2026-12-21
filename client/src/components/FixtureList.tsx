@@ -240,7 +240,7 @@ const FixtureRow = React.memo(function FixtureRow({ fixtureId, selected, blackou
             color: T.dim,
           }}
         >
-          {fixture.address}–{chEnd}
+          {(fixture.universe ?? 1) > 1 && `U${fixture.universe} `}{fixture.address}–{chEnd}
         </span>
       </div>
     </div>

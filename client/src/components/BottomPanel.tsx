@@ -349,7 +349,7 @@ export default function BottomPanel({ ws, stacked = false }: Props) {
 
             {/* Badges */}
             <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
-              {!multiSelect && <Badge>{`ch ${fixture.address}–${fixture.address + (profile?.channelCount ?? 1) - 1}`}</Badge>}
+              {!multiSelect && <Badge>{`${(fixture.universe ?? 1) > 1 ? `U${fixture.universe} ` : ''}ch ${fixture.address}–${fixture.address + (profile?.channelCount ?? 1) - 1}`}</Badge>}
               {!multiSelect && <Badge>{profile?.name ?? fixture.profileId}</Badge>}
               {multiSelect && <Badge variant="accent">{selectedIds.length} fixtures</Badge>}
             </div>
