@@ -124,6 +124,8 @@ SERIAL_PORT=COM3
 | `DMX_FPS` | `40` | DMX output frame rate (max ~44 for the Pro) |
 | `WS_PORT` | `3000` | HTTP + WebSocket listen port |
 | `SHOW_FILE` | `../data/show.json` | Path to the show data file (relative to `server/`) |
+| `ADMIN_PASSWORD` | — | Require a password for the admin UI |
+| `API_KEY` | — | Long-lived key for Companion and the HTTP control API |
 
 ---
 
@@ -162,6 +164,7 @@ lites/
 │   │   ├── persistence.ts      # Debounced atomic show.json saves
 │   │   └── undo.ts             # Snapshot undo for destructive operations
 │   └── test/                   # Vitest suite (engines, layering, persistence)
+├── companion-module-lites/      # Bitfocus Companion module
 ├── client/src/
 │   ├── App.tsx                 # Shell; secondary views are lazy-loaded
 │   ├── store/useShowStore.ts   # Zustand store (selector subscriptions)
@@ -198,6 +201,50 @@ The loop is scheduled against absolute times so it doesn't drift.
 npm test            # server engine tests (Vitest)
 npm run typecheck   # shared + server + client
 ```
+
+---
+
+## Companion & Stream Deck
+
+### Companion module
+
+`companion-module-lites/` is a [Bitfocus Companion](https://bitfocus.io/companion) module (Companion 4.3 or later). Its buttons show live state:
+
+- **Actions:** cuelist GO, BACK, STOP and jump to cue; preset recall with a fade time; blackout; grand master set and adjust; group dimmer, colour and flash; effect on/off; timeline transport.
+- **Feedbacks:** blackout on, active cue, cuelist fading, effect running, timeline playing.
+- **Variables:** blackout, master %, and per-cuelist and per-timeline variables such as `$(lites:cl_main_next)` and `$(lites:tl_intro_time)`.
+- **Presets:** ready-made buttons built from your show, which update when the show changes.
+
+Build it, then load it into Companion. Either set Companion's *Developer modules path* to the folder that contains `companion-module-lites`, or import the `.tgz` that `npm run package` produces.
+
+```bash
+cd companion-module-lites
+npm install
+npm run build      # dist/ for a developer-modules path
+npm run package    # lites-<version>.tgz to import
+npm test           # unit + live-server integration tests
+```
+
+In the connection settings, enter the lites host and port, plus `API_KEY` (or `ADMIN_PASSWORD`) if lites has one set.
+
+### HTTP control API
+
+For HTTP buttons, scripts, or anything else that can send a request. When a password is set, send `Authorization: Bearer <API_KEY or login token>` (or `?key=`).
+
+| Endpoint | |
+|---|---|
+| `GET /api/status` | Blackout, master, each cuelist's active and next cue, presets, groups, effects, timelines |
+| `POST /api/control` | One command, or an array of commands run in order; returns `{ ok, status }` |
+
+```bash
+curl -X POST http://lites.local:3000/api/control \
+  -H 'Authorization: Bearer my-api-key' -H 'Content-Type: application/json' \
+  -d '{"type":"cuelistGo","cuelistId":"c1"}'
+```
+
+Commands: `cuelistGo` / `cuelistBack` / `cuelistStop` / `jumpToCue`, `recallPreset` (with `fadeMs`), `applyScene`, `setBlackout` / `toggleBlackout`, `setMasterDimmer` / `adjustMasterDimmer`, `setFixture` / `setFixtures` / `setGroup`, `flash`, `toggleEffect`, `timelineGo` / `timelineStop` / `timelineJump`. The message shapes are in `shared/src/protocol.ts`.
+
+Errors: 400 for invalid input, 403 for commands that edit the show (those need the UI), 404 for unknown ids.
 
 ---
 

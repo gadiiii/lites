@@ -30,3 +30,7 @@ npm-debug.log*
 
 ## Claude Code project files
 .claude/
+
+## Companion module package output
+companion-module-lites/*.tgz
+companion-module-lites/pkg/
