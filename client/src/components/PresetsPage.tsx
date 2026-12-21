@@ -129,7 +129,7 @@ function PresetCard({
           />
         ))}
         {fixtureCount > 6 && (
-          <div style={{ width: 22, height: 22, borderRadius: 4, background: T.surface2, border: `1px solid ${T.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, color: T.dim }}>
+          <div style={{ width: 22, height: 22, borderRadius: 4, background: T.surface2, border: `1px solid ${T.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: T.dim }}>
             +{fixtureCount - 6}
           </div>
         )}

@@ -5,16 +5,21 @@
  */
 import React from 'react';
 import { T } from '../theme.js';
-import { Label } from '../ui.js';
+import { Label, Btn } from '../ui.js';
 import { useShowStore } from '../store/useShowStore.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
 import { useCallback, useMemo } from 'react';
+import { useViewportClass, useCoarsePointer } from '../useViewport.js';
 
 interface Props {
   ws: ReturnType<typeof useWebSocket>;
+  /** Render as a slide-over drawer (phones/tablets) with a close button */
+  drawer?: boolean;
+  onClose?: () => void;
 }
 
-export default function FixtureList({ ws: _ws }: Props) {
+export default function FixtureList({ ws: _ws, drawer = false, onClose }: Props) {
+  const coarse = useCoarsePointer();
   const fixtures = useShowStore((s) => s.fixtures);
   const profiles = useShowStore((s) => s.profiles);
   const groups = useShowStore((s) => s.groups);
@@ -26,26 +31,35 @@ export default function FixtureList({ ws: _ws }: Props) {
   const blackout = useShowStore((s) => s.blackout);
 
   // Stable across renders so memoised rows don't re-render on selection churn
+  // Touch has no Shift key: each tap adds or removes that fixture.
   const handleSelect = useCallback((id: string, e: React.MouseEvent) => {
-    if (e.shiftKey) {
+    if (e.shiftKey || coarse) {
       toggleSelected(id);
     } else {
       const sel = useShowStore.getState().selectedFixtureIds;
       setSelected(sel.length === 1 && sel[0] === id ? null : id);
     }
-  }, [toggleSelected, setSelected]);
+  }, [toggleSelected, setSelected, coarse]);
 
   const sortedGroups = useMemo(() => Object.values(groups).sort((a, b) => a.name.localeCompare(b.name)), [groups]);
 
   const ids = useMemo(() => Object.keys(fixtures), [fixtures]);
+  const vp = useViewportClass();
+  const width = drawer ? 'min(320px, 86vw)' : vp === 'wide' ? T.sidebarW : 190;
+  const rowPad = coarse ? 12 : 8;
 
   return (
     <aside
       style={{
-        width: T.sidebarW,
-        minWidth: T.sidebarW,
+        width,
+        minWidth: width,
         background: T.surface,
         borderLeft: `1px solid ${T.border}`,
+        ...(drawer ? {
+          position: 'absolute', top: 0, right: 0, bottom: 0, zIndex: 30,
+          boxShadow: T.shadow.lg,
+          animation: 'lites-drawer-in 160ms ease-out',
+        } as React.CSSProperties : {}),
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
@@ -59,7 +73,17 @@ export default function FixtureList({ ws: _ws }: Props) {
           flexShrink: 0,
         }}
       >
-        <Label style={{ marginBottom: 0 }}>Fixtures</Label>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Label style={{ marginBottom: 0, flex: 1 }}>Fixtures</Label>
+          {drawer && (
+            <>
+              <Btn size="sm" onClick={() => useShowStore.getState().setSelectedFixtures(ids)}>All</Btn>
+              <Btn size="sm" onClick={() => setSelected(null)}>None</Btn>
+              <Btn size="sm" onClick={onClose} aria-label="Close fixtures">✕</Btn>
+            </>
+          )}
+        </div>
+        {coarse && <div style={{ fontFamily: T.mono, fontSize: 10, color: T.dim, marginTop: 4 }}>Tap to add or remove</div>}
       </div>
 
       {/* Groups */}
@@ -71,7 +95,7 @@ export default function FixtureList({ ws: _ws }: Props) {
               key={g.id}
               onClick={() => selectGroup(selectedGroupId === g.id ? null : g.id)}
               style={{
-                padding: '5px 14px',
+                padding: `${coarse ? 11 : 5}px 14px`,
                 cursor: 'pointer',
                 borderLeft: `2px solid ${selectedGroupId === g.id ? T.accent : 'transparent'}`,
                 background: selectedGroupId === g.id ? T.surface2 : 'transparent',
@@ -111,6 +135,7 @@ export default function FixtureList({ ws: _ws }: Props) {
             fixture={fixtures[id]}
             profile={profiles[fixtures[id]?.profileId]}
             onSelect={handleSelect}
+            pad={rowPad}
           />
         ))}
       </div>
@@ -127,13 +152,14 @@ interface RowProps {
   fixture: import('../types.js').FixtureDef;
   profile: import('../types.js').Profile | undefined;
   onSelect: (id: string, e: React.MouseEvent) => void;
+  pad: number;
 }
 
 /**
  * Each row subscribes to its own fixture's params, so a live update for one
  * fixture (effects/fades stream at ~10Hz) re-renders one row, not the list.
  */
-const FixtureRow = React.memo(function FixtureRow({ fixtureId, selected, blackout, fixture, profile, onSelect }: RowProps) {
+const FixtureRow = React.memo(function FixtureRow({ fixtureId, selected, blackout, fixture, profile, onSelect, pad }: RowProps) {
   const params = useShowStore((s) => s.fixtureParams[fixtureId]);
   const raw = params ?? { dimmer: 0, red: 0, green: 0, blue: 0 };
   // Fixtures without a dimmer channel (plain RGB) are at full intensity
@@ -158,7 +184,7 @@ const FixtureRow = React.memo(function FixtureRow({ fixtureId, selected, blackou
         display: 'flex',
         alignItems: 'center',
         gap: 10,
-        padding: '8px 14px',
+        padding: `${pad}px 14px`,
         cursor: 'grab',
         borderLeft: `2px solid ${selected ? T.accent : 'transparent'}`,
         background: selected ? T.surface2 : 'transparent',
@@ -214,7 +240,7 @@ const FixtureRow = React.memo(function FixtureRow({ fixtureId, selected, blackou
         <span
           style={{
             fontFamily: T.mono,
-            fontSize: 9,
+            fontSize: 10,
             color: T.dim,
           }}
         >

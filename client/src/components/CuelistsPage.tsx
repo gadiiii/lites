@@ -4,6 +4,7 @@ import { Btn, Input, Select, EmptyState } from '../ui.js';
 import { useShowStore } from '../store/useShowStore.js';
 import type { Cuelist, Cue, FollowMode } from '../types.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
+import { useViewportClass } from '../useViewport.js';
 
 interface Props { ws: ReturnType<typeof useWebSocket>; }
 
@@ -48,15 +49,15 @@ function CueEditor({
     <div style={{ background: T.surface2, padding: '10px 12px', borderBottom: `1px solid ${T.border}` }}>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
         <div>
-          <div style={{ fontSize: 9, color: T.dim, fontFamily: T.mono, textTransform: 'uppercase', marginBottom: 3 }}>Label</div>
+          <div style={{ fontSize: 10, color: T.dim, fontFamily: T.mono, textTransform: 'uppercase', marginBottom: 3 }}>Label</div>
           <Input value={label} onChange={(e) => setLabel(e.target.value)} style={{ width: 160 }} />
         </div>
         <div>
-          <div style={{ fontSize: 9, color: T.dim, fontFamily: T.mono, textTransform: 'uppercase', marginBottom: 3 }}>Fade In (s)</div>
+          <div style={{ fontSize: 10, color: T.dim, fontFamily: T.mono, textTransform: 'uppercase', marginBottom: 3 }}>Fade In (s)</div>
           <Input type="number" min={0} max={60} step={0.1} value={fadeIn} onChange={(e) => setFadeIn(Number(e.target.value))} style={{ width: 60 }} />
         </div>
         <div>
-          <div style={{ fontSize: 9, color: T.dim, fontFamily: T.mono, textTransform: 'uppercase', marginBottom: 3 }}>Follow</div>
+          <div style={{ fontSize: 10, color: T.dim, fontFamily: T.mono, textTransform: 'uppercase', marginBottom: 3 }}>Follow</div>
           <Select value={followMode} onChange={(e) => setFollowMode(e.target.value as FollowMode)} style={{ width: 90 }}>
             <option value="manual">Manual</option>
             <option value="follow">Follow</option>
@@ -65,7 +66,7 @@ function CueEditor({
         </div>
         {(followMode === 'follow' || followMode === 'auto') && (
           <div>
-            <div style={{ fontSize: 9, color: T.dim, fontFamily: T.mono, textTransform: 'uppercase', marginBottom: 3 }}>After (s)</div>
+            <div style={{ fontSize: 10, color: T.dim, fontFamily: T.mono, textTransform: 'uppercase', marginBottom: 3 }}>After (s)</div>
             <Input type="number" min={0} step={0.5} value={followTime} onChange={(e) => setFollowTime(Number(e.target.value))} style={{ width: 60 }} />
           </div>
         )}
@@ -87,6 +88,8 @@ export default function CuelistsPage({ ws }: Props) {
   const fixtures = useShowStore((s) => s.fixtures);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Phones: list, then the chosen cuelist full-screen with a back button
+  const phone = useViewportClass() === 'narrow';
   const [addingCuelist, setAddingCuelist] = useState(false);
   const [newCuelistName, setNewCuelistName] = useState('');
   const [recordingCue, setRecordingCue] = useState(false);
@@ -146,9 +149,10 @@ export default function CuelistsPage({ ws }: Props) {
     <div style={{ height: '100%', display: 'flex', overflow: 'hidden' }}>
       {/* ── Left: Cuelist list ── */}
       <div style={{
-        width: 220,
+        width: phone ? '100%' : 220,
         flexShrink: 0,
-        borderRight: `1px solid ${T.border}`,
+        borderRight: phone ? 'none' : `1px solid ${T.border}`,
+        ...(phone && selectedId ? { display: 'none' } : {}),
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
@@ -217,7 +221,7 @@ export default function CuelistsPage({ ws }: Props) {
       </div>
 
       {/* ── Right: Cuelist editor ── */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <div style={{ flex: 1, display: phone && !selectedId ? 'none' : 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         {!selected ? (
           <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: T.dim, fontSize: 13 }}>
             Select a cuelist to view and edit it
@@ -231,9 +235,11 @@ export default function CuelistsPage({ ws }: Props) {
               background: T.surface,
               display: 'flex',
               alignItems: 'center',
-              gap: 12,
+              gap: phone ? 8 : 12,
+              flexWrap: 'wrap',
               flexShrink: 0,
             }}>
+              {phone && <Btn onClick={() => setSelectedId(null)} aria-label="Back to cuelists">‹</Btn>}
               <span style={{ fontWeight: 600, fontSize: 14, color: T.text, marginRight: 8 }}>
                 {selected.name}
               </span>

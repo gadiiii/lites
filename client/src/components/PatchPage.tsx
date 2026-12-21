@@ -5,6 +5,7 @@ import { useShowStore } from '../store/useShowStore.js';
 import type { Group, Profile, FixtureDef } from '../types.js';
 import OflSearchModal from './OflSearchModal.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
+import { useViewportClass } from '../useViewport.js';
 
 interface Props { ws: ReturnType<typeof useWebSocket>; }
 
@@ -190,6 +191,7 @@ function ProfileForm({ onSave, onCancel }: {
 
 // ── Main PatchPage ────────────────────────────────────────────────────────────
 export default function PatchPage({ ws }: Props) {
+  const compact = useViewportClass() !== 'wide';
   const profiles = useShowStore((s) => s.profiles);
   const fixtures = useShowStore((s) => s.fixtures);
   const fixturePositions = useShowStore((s) => s.fixturePositions);
@@ -274,12 +276,14 @@ export default function PatchPage({ ws }: Props) {
   );
 
   return (
-    <div style={{ display: 'flex', height: '100%', overflow: 'hidden' }}>
-      {/* ── Left: Profiles ── */}
+    <div style={{ display: 'flex', flexDirection: compact ? 'column-reverse' : 'row', height: '100%', overflow: 'hidden' }}>
+      {/* ── Left: Profiles (below the patch on compact screens) ── */}
       <div style={{
-        width: 320,
+        width: compact ? '100%' : 320,
+        maxHeight: compact ? '38%' : undefined,
         flexShrink: 0,
-        borderRight: `1px solid ${T.border}`,
+        borderRight: compact ? 'none' : `1px solid ${T.border}`,
+        borderTop: compact ? `1px solid ${T.border}` : 'none',
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
@@ -378,7 +382,7 @@ export default function PatchPage({ ws }: Props) {
                   <th style={colHead}>Name</th>
                   <th style={colHead}>Profile</th>
                   <th style={colHead}>Channels</th>
-                  <th style={colHead}>Stage Pos</th>
+                  {!compact && <th style={colHead}>Stage Pos</th>}
                   <th style={{ ...colHead, textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
@@ -391,7 +395,7 @@ export default function PatchPage({ ws }: Props) {
                   if (editFixtureId === f.id) {
                     return (
                       <tr key={f.id}>
-                        <td colSpan={6} style={{ ...cell, padding: 0 }}>
+                        <td colSpan={compact ? 5 : 6} style={{ ...cell, padding: 0 }}>
                           <FixtureForm
                             profiles={profiles}
                             fixtures={fixtures}
@@ -416,9 +420,11 @@ export default function PatchPage({ ws }: Props) {
                       <td style={{ ...cell, fontFamily: T.mono, color: T.dim, fontSize: 11 }}>
                         {f.address}–{chEnd} ({profile?.channelCount ?? '?'}ch)
                       </td>
-                      <td style={{ ...cell, fontFamily: T.mono, color: T.dim, fontSize: 11 }}>
-                        {pos ? `${Math.round(pos.x)}, ${Math.round(pos.y)}` : '–'}
-                      </td>
+                      {!compact && (
+                        <td style={{ ...cell, fontFamily: T.mono, color: T.dim, fontSize: 11 }}>
+                          {pos ? `${Math.round(pos.x)}, ${Math.round(pos.y)}` : '–'}
+                        </td>
+                      )}
                       <td style={{ ...cell, textAlign: 'right' }}>
                         <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                           <Btn size="sm" variant="ghost" onClick={() => { setEditFixtureId(f.id); setShowAddFixture(false); }}>Edit</Btn>

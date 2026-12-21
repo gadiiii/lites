@@ -134,6 +134,8 @@ interface ShowStore {
 
   /** Select exactly one fixture (or none). Replaces any existing selection. */
   setSelectedFixture: (id: string | null) => void;
+  /** Replace the selection with these fixtures. */
+  setSelectedFixtures: (ids: string[]) => void;
   /** Add/remove a fixture from the selection without clearing others (Shift+click). */
   toggleFixtureSelection: (id: string) => void;
   /** Select a group — sets selectedGroupId and selects all its fixtures. */
@@ -261,6 +263,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
   setSelectedFixture: (id) => set({ selectedFixtureIds: id ? [id] : [], selectedGroupId: null }),
+  setSelectedFixtures: (ids) => set({ selectedFixtureIds: [...ids], selectedGroupId: null }),
 
   toggleFixtureSelection: (id) =>
     set((s) => {

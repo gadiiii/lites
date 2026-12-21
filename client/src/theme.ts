@@ -7,7 +7,7 @@ export const T = {
   surface3: '#222222',
 
   // Borders
-  border:   '#2a2a2a',
+  border:   '#2c2c2c',
   border2:  '#383838',
 
   // Accent
@@ -16,8 +16,9 @@ export const T = {
 
   // Text
   text:     '#e4e4e4',
-  muted:    '#888888',
-  dim:      '#444444',
+  muted:    '#a3a3a3',   // secondary text — ~7:1 on surface
+  dim:      '#767676',   // tertiary labels — ~4.5:1 on surface (WCAG AA)
+  faint:    '#3a3a3a',   // decorative only (inactive swatches, grips) — never text
 
   // Semantic
   danger:   '#e53935',
@@ -42,7 +43,7 @@ export const T = {
   // Extra surfaces / text
   panel:       '#111111',    // inset area, slightly darker than surface
   accentHover: '#fb923c',    // orange-400, hover on accent elements
-  textSub:     '#b0b0b0',    // between text and muted; active-but-not-accent labels
+  textSub:     '#cfcfcf',    // between text and muted; active-but-not-accent labels
 
   // Spacing scale (multiples of 4px)
   sp: { 0:0, 1:4, 2:8, 3:12, 4:16, 5:20, 6:24, 8:32, 10:40, 12:48 } as const,

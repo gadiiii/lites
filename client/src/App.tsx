@@ -15,6 +15,7 @@ import LoginPage from './components/LoginPage.js';
 import ToastHost from './components/ToastHost.js';
 import { useKeyboardShortcuts } from './ws/useKeyboardShortcuts.js';
 import { T } from './theme.js';
+import { useViewportClass } from './useViewport.js';
 
 type AuthState = 'checking' | 'login' | 'ok';
 
@@ -23,6 +24,9 @@ export default function App() {
   const ws = useWebSocket();
   const [activeView, setActiveView] = useState<View>('live');
   useKeyboardShortcuts(ws.send, activeView);
+  const vp = useViewportClass();
+  const compact = vp !== 'wide';
+  const [fixturesOpen, setFixturesOpen] = useState(false);
 
   // On mount: check whether auth is required and if stored token is valid
   useEffect(() => {
@@ -74,12 +78,30 @@ export default function App() {
         fontFamily: T.font,
         fontSize: 13,
         overflow: 'hidden',
+        paddingTop: 'env(safe-area-inset-top)',
       }}
     >
       <TopBar ws={ws} />
-      <NavTabs activeView={activeView} onNavigate={setActiveView} />
+      {!compact && <NavTabs activeView={activeView} onNavigate={setActiveView} />}
 
-      {activeView === 'live' && (
+      {activeView === 'live' && (compact ? (
+        // Phone / tablet: stage on top, controls below, fixture list slides over
+        <>
+          <div style={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative' }}>
+            <StageView ws={ws} onShowFixtures={() => setFixturesOpen(true)} />
+            {fixturesOpen && (
+              <>
+                <div
+                  onClick={() => setFixturesOpen(false)}
+                  style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 29 }}
+                />
+                <FixtureList ws={ws} drawer onClose={() => setFixturesOpen(false)} />
+              </>
+            )}
+          </div>
+          <BottomPanel ws={ws} stacked={vp === 'narrow'} />
+        </>
+      ) : (
         <>
           <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
             <StageView ws={ws} />
@@ -87,7 +109,7 @@ export default function App() {
           </div>
           <BottomPanel ws={ws} />
         </>
-      )}
+      ))}
 
       <Suspense fallback={<div style={{ flex: 1 }} />}>
         {activeView === 'presets' && (
@@ -114,6 +136,8 @@ export default function App() {
           </div>
         )}
       </Suspense>
+
+      {compact && <NavTabs bottom activeView={activeView} onNavigate={setActiveView} />}
 
       <ToastHost />
     </div>

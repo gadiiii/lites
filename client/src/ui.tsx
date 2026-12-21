@@ -121,7 +121,7 @@ export function Label({ as: Tag = 'span', style, ...rest }: LabelProps) {
       style={{
         display: 'block',
         fontFamily: T.mono,
-        fontSize: 9,
+        fontSize: 10,
         fontWeight: 600,
         letterSpacing: '0.14em',
         textTransform: 'uppercase',
@@ -154,7 +154,7 @@ export function Badge({ variant = 'default', style, ...rest }: BadgeProps) {
     <span
       style={{
         fontFamily: T.mono,
-        fontSize: 9,
+        fontSize: 10,
         fontWeight: 600,
         padding: '2px 7px',
         borderRadius: T.radiusSm,
@@ -218,7 +218,7 @@ export function Section({ title, toolbar, children, style, headerStyle }: Sectio
         <span
           style={{
             fontFamily: T.mono,
-            fontSize: 9,
+            fontSize: 10,
             fontWeight: 600,
             letterSpacing: '0.18em',
             textTransform: 'uppercase',
@@ -330,7 +330,7 @@ export function EmptyState({ message, detail, style }: EmptyStateProps) {
             fontFamily: T.mono,
             fontSize: 10,
             color: T.dim,
-            opacity: 0.6,
+            lineHeight: 1.5,
             textAlign: 'center',
             maxWidth: 240,
           }}

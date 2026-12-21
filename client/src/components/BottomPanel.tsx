@@ -11,6 +11,7 @@ import { Badge, Label, Divider } from '../ui.js';
 import { useShowStore } from '../store/useShowStore.js';
 import DimmerSlider from './DimmerSlider.js';
 import XYPad from './XYPad.js';
+import { useCoarsePointer } from '../useViewport.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
 import type { FixtureParams } from '../types.js';
 
@@ -82,6 +83,8 @@ const CHANNEL_LABELS: Record<string, string> = {
 
 interface Props {
   ws: ReturnType<typeof useWebSocket>;
+  /** Phone layout: info on top, faders underneath */
+  stacked?: boolean;
 }
 
 // ── Colour picker helpers ────────────────────────────────────────────────────
@@ -100,7 +103,9 @@ function hexToRgb(hex: string): { red: number; green: number; blue: number } {
 const RGB_NAMES = new Set(['red', 'green', 'blue']);
 
 
-export default function BottomPanel({ ws }: Props) {
+export default function BottomPanel({ ws, stacked = false }: Props) {
+  const coarse = useCoarsePointer();
+  const colW = coarse ? 52 : 44;
   const selectedIds = useShowStore((s) => s.selectedFixtureIds);
   const selectedId = selectedIds[0] ?? null; // primary fixture for display
   const fixture = useShowStore((s) => selectedId ? s.fixtures[selectedId] : undefined);
@@ -163,18 +168,8 @@ export default function BottomPanel({ ws }: Props) {
   // Dimmer display value — show 0 when blacked out
   const displayDimmer = blackout ? 0 : p.dimmer;
 
-  return (
-    <div
-      style={{
-        height: T.bottomPanH,
-        minHeight: T.bottomPanH,
-        background: T.surface,
-        borderTop: `1px solid ${T.border}`,
-        display: 'flex',
-        flexShrink: 0,
-        overflow: 'hidden',
-      }}
-    >
+  const faders = (
+    <>
       {/* ── Section A: Dimmer ─────────────────────────────────────────────── */}
       <section
         style={{
@@ -193,6 +188,7 @@ export default function BottomPanel({ ws }: Props) {
           <DimmerSlider
             orientation="vertical"
             value={displayDimmer}
+            label="Dimmer"
             onChange={(v) => sendParams({ dimmer: v })}
           />
         </div>
@@ -261,7 +257,7 @@ export default function BottomPanel({ ws }: Props) {
                 />
               </label>
               <span style={{
-                fontFamily: T.mono, fontSize: 9,
+                fontFamily: T.mono, fontSize: 10,
                 color: T.muted, letterSpacing: '0.06em',
                 userSelect: 'none',
               }}>
@@ -277,9 +273,9 @@ export default function BottomPanel({ ws }: Props) {
               return (
                 <div
                   key={name}
-                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, width: 44 }}
+                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, width: colW }}
                 >
-                  <span style={{ fontFamily: T.mono, fontSize: 8, color: accent, letterSpacing: '0.08em' }}>
+                  <span style={{ fontFamily: T.mono, fontSize: 10, color: accent, letterSpacing: '0.08em' }}>
                     {label}
                   </span>
                   <div style={{ flex: 1, width: '100%' }}>
@@ -287,6 +283,7 @@ export default function BottomPanel({ ws }: Props) {
                       value={val}
                       color={accent}
                       showRaw
+                      label={name}
                       onChange={(v) => sendParams({ [name]: v } as Partial<FixtureParams>)}
                     />
                   </div>
@@ -304,9 +301,9 @@ export default function BottomPanel({ ws }: Props) {
               return (
                 <div
                   key={name}
-                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, width: 44 }}
+                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, width: colW }}
                 >
-                  <span style={{ fontFamily: T.mono, fontSize: 8, color: accent, letterSpacing: '0.08em' }}>
+                  <span style={{ fontFamily: T.mono, fontSize: 10, color: accent, letterSpacing: '0.08em' }}>
                     {label}
                   </span>
                   <div style={{ flex: 1, width: '100%' }}>
@@ -314,6 +311,7 @@ export default function BottomPanel({ ws }: Props) {
                       value={val}
                       color={accent}
                       showRaw
+                      label={name}
                       onChange={(v) => sendParams({ [name]: v } as Partial<FixtureParams>)}
                     />
                   </div>
@@ -353,16 +351,19 @@ export default function BottomPanel({ ws }: Props) {
         </>
       )}
 
-      <Divider orientation="vertical" />
+    </>
+  );
 
-      {/* ── Section C: Fixture info ───────────────────────────────────────── */}
+  // Section C: fixture info + quick actions
+  const info = (
       <section
         style={{
           flex: 1,
-          padding: '12px 20px',
+          padding: stacked ? '10px 14px' : '12px 20px',
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'center',
+          borderBottom: stacked ? `1px solid ${T.border}` : 'none',
           gap: 0,
         }}
       >
@@ -400,7 +401,7 @@ export default function BottomPanel({ ws }: Props) {
             <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
               {!multiSelect && <Badge>{`ch ${fixture.address}–${fixture.address + (profile?.channelCount ?? 1) - 1}`}</Badge>}
               {!multiSelect && <Badge>{profile?.name ?? fixture.profileId}</Badge>}
-              {multiSelect && <Badge variant="accent">{selectedIds.length} fixtures — Shift+click to adjust</Badge>}
+              {multiSelect && <Badge variant="accent">{selectedIds.length} fixtures</Badge>}
             </div>
 
             {/* Quick action buttons */}
@@ -430,12 +431,47 @@ export default function BottomPanel({ ws }: Props) {
                 fixture{fixtureCount !== 1 ? 's' : ''} patched
               </span>
             </div>
-            <div style={{ fontFamily: T.mono, fontSize: 10, color: T.dim, opacity: 0.6 }}>
-              {fixtureCount > 0 ? 'Click or drag a fixture to select it' : 'Add fixtures in the Patch tab'}
+            <div style={{ fontFamily: T.mono, fontSize: 10, color: T.dim }}>
+              {fixtureCount > 0 ? (coarse ? 'Tap a fixture to control it' : 'Click or drag a fixture to select it') : 'Add fixtures in Show → Patch'}
             </div>
           </div>
         )}
       </section>
+  );
+
+  if (stacked) {
+    // Phone: who's selected + quick actions on top, faders below (scrolls sideways)
+    return (
+      <div
+        style={{
+          background: T.surface,
+          borderTop: `1px solid ${T.border}`,
+          display: 'flex',
+          flexDirection: 'column',
+          flexShrink: 0,
+        }}
+      >
+        {info}
+        <div style={{ display: 'flex', height: 210, overflowX: 'auto', overflowY: 'hidden' }}>{faders}</div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      style={{
+        height: T.bottomPanH,
+        minHeight: T.bottomPanH,
+        background: T.surface,
+        borderTop: `1px solid ${T.border}`,
+        display: 'flex',
+        flexShrink: 0,
+        overflow: 'hidden',
+      }}
+    >
+      {faders}
+      <Divider orientation="vertical" />
+      {info}
     </div>
   );
 }

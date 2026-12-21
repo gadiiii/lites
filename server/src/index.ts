@@ -289,6 +289,13 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
       return;
     }
 
+    // LAN addresses, so the admin UI can show a performer link/QR that works
+    // from a phone even when the admin page itself was opened as localhost.
+    if (req.method === 'GET' && pathname === '/api/network') {
+      sendJson(res, 200, { ips: getLanIps(), port: req.socket.localPort });
+      return;
+    }
+
     if (req.method === 'GET' && pathname === '/api/ports') {
       try {
         const { SerialPort } = await import('serialport');

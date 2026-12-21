@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { T } from '../theme.js';
 import { Btn, Input, Badge, EmptyState } from '../ui.js';
 import { useShowStore } from '../store/useShowStore.js';
@@ -207,6 +207,37 @@ function EffectInstanceRow({
   );
 }
 
+// ── Template families ─────────────────────────────────────────────────────────
+// "Breathe Slow/Medium/Fast" and "Fire (Red)/(Green)" are one look at different
+// speeds or colours — show each family once, with its variants as choices.
+const SPEED_ORDER = ['Slow', 'Med', 'Medium', '', 'Fast', 'Rapid'];
+export function templateFamily(name: string): { family: string; variant: string } {
+  const m = name.match(/^(.*?)\s*(?:\(([^)]+)\)|\b(Slow|Medium|Med|Fast|Rapid))$/);
+  return m ? { family: m[1], variant: m[2] ?? m[3] } : { family: name, variant: '' };
+}
+
+interface Family { family: string; category: string; variants: { tmpl: EffectTemplate; label: string }[] }
+
+function groupFamilies(templates: EffectTemplate[]): Family[] {
+  const byKey = new Map<string, Family>();
+  for (const t of templates) {
+    const { family, variant } = templateFamily(t.name);
+    const key = `${t.category}:${family}`;
+    let f = byKey.get(key);
+    if (!f) byKey.set(key, (f = { family, category: t.category, variants: [] }));
+    f.variants.push({ tmpl: t, label: variant });
+  }
+  for (const f of byKey.values()) {
+    if (f.variants.length > 1) for (const v of f.variants) v.label ||= 'Normal';
+    f.variants.sort((a, b) => {
+      const ia = SPEED_ORDER.indexOf(a.label === 'Normal' ? '' : a.label);
+      const ib = SPEED_ORDER.indexOf(b.label === 'Normal' ? '' : b.label);
+      return ia !== -1 && ib !== -1 ? ia - ib : a.label.localeCompare(b.label);
+    });
+  }
+  return [...byKey.values()];
+}
+
 // ── Main EffectsPage ──────────────────────────────────────────────────────────
 export default function EffectsPage({ ws }: Props) {
   const effectTemplates = useShowStore((s) => s.effectTemplates);
@@ -215,13 +246,19 @@ export default function EffectsPage({ ws }: Props) {
 
   const [categoryFilter, setCategoryFilter] = useState<Category>('all');
   const [addingTemplate, setAddingTemplate] = useState<EffectTemplate | null>(null);
+  const [query, setQuery] = useState('');
+  const panelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (addingTemplate) panelRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [addingTemplate]);
 
-  const filteredTemplates = useMemo(
-    () => categoryFilter === 'all'
-      ? effectTemplates
-      : effectTemplates.filter((t) => t.category === categoryFilter),
-    [effectTemplates, categoryFilter]
-  );
+  const filteredTemplates = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return effectTemplates.filter((t) =>
+      (categoryFilter === 'all' || t.category === categoryFilter) &&
+      (!q || t.name.toLowerCase().includes(q) || t.param.toLowerCase().includes(q)));
+  }, [effectTemplates, categoryFilter, query]);
+  const families = useMemo(() => groupFamilies(filteredTemplates), [filteredTemplates]);
 
   const handleAdd = (
     template: EffectTemplate,
@@ -305,12 +342,25 @@ export default function EffectsPage({ ws }: Props) {
           background: T.surface,
           display: 'flex',
           alignItems: 'center',
+          flexWrap: 'wrap',
           gap: 8,
           flexShrink: 0,
         }}>
           <span style={{ fontFamily: T.mono, fontSize: 11, color: T.muted, textTransform: 'uppercase', letterSpacing: '0.08em', marginRight: 8 }}>
             Effect Library
           </span>
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search effects…"
+            aria-label="Search effects"
+            style={{
+              flex: '1 1 140px', minWidth: 0, maxWidth: 260,
+              background: T.surface2, border: `1px solid ${T.border2}`, borderRadius: T.radiusSm,
+              color: T.text, fontFamily: T.font, fontSize: 12, padding: '5px 9px', outline: 'none',
+            }}
+          />
           {categories.map((c) => (
             <button
               key={c.id}
@@ -330,11 +380,12 @@ export default function EffectsPage({ ws }: Props) {
             </button>
           ))}
           <div style={{ marginLeft: 'auto', color: T.dim, fontSize: 11, fontFamily: T.mono }}>
-            {filteredTemplates.length} templates
+            {families.length} effects
           </div>
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
+          <div ref={panelRef} style={{ scrollMarginTop: 8 }} />
           {addingTemplate && (
             <AddEffectPanel
               template={addingTemplate}
@@ -346,45 +397,61 @@ export default function EffectsPage({ ws }: Props) {
 
           <div style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
             gap: 8,
           }}>
-            {filteredTemplates.map((tmpl) => (
-              <button
-                key={tmpl.id}
-                onClick={() => setAddingTemplate(addingTemplate?.id === tmpl.id ? null : tmpl)}
-                style={{
-                  background: addingTemplate?.id === tmpl.id ? T.accentDim : T.surface,
-                  border: `1px solid ${addingTemplate?.id === tmpl.id ? T.accent : T.border}`,
-                  borderRadius: T.radiusSm,
-                  padding: '10px 12px',
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  transition: 'border-color 0.15s, background 0.15s',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                  <span style={{ fontSize: 14, color: CATEGORY_COLORS[tmpl.category] }}>
-                    {WAVEFORM_ICONS[tmpl.waveform]}
-                  </span>
-                  <span style={{
-                    fontSize: 9,
-                    color: CATEGORY_COLORS[tmpl.category],
-                    fontFamily: T.mono,
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.06em',
-                  }}>
-                    {tmpl.param}
-                  </span>
+            {families.length === 0 && (
+              <div style={{ color: T.dim, fontSize: 12, gridColumn: '1 / -1', padding: 12 }}>No effects match “{query}”.</div>
+            )}
+            {families.map((f) => {
+              const first = f.variants[0].tmpl;
+              const open = f.variants.some((v) => v.tmpl.id === addingTemplate?.id);
+              return (
+                <div
+                  key={`${f.category}:${f.family}`}
+                  style={{
+                    background: open ? T.accentDim : T.surface,
+                    border: `1px solid ${open ? T.accent : T.border}`,
+                    borderRadius: T.radius,
+                    padding: '10px 12px',
+                    display: 'flex', flexDirection: 'column', gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontSize: 15, color: CATEGORY_COLORS[f.category] }}>{WAVEFORM_ICONS[first.waveform]}</span>
+                    <span style={{ fontSize: 13, color: T.text, fontWeight: 600, flex: 1, minWidth: 0 }}>{f.family}</span>
+                    <span style={{ fontSize: 10, color: CATEGORY_COLORS[f.category], fontFamily: T.mono, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                      {first.param}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {f.variants.map(({ tmpl, label }) => {
+                      const sel = addingTemplate?.id === tmpl.id;
+                      return (
+                        <button
+                          key={tmpl.id}
+                          onClick={() => setAddingTemplate(sel ? null : tmpl)}
+                          title={`${tmpl.name} — ${tmpl.rateBpm} BPM`}
+                          style={{
+                            background: sel ? T.accent : T.surface2,
+                            border: `1px solid ${sel ? T.accent : T.border2}`,
+                            borderRadius: T.radiusSm,
+                            color: sel ? '#000' : T.textSub,
+                            fontFamily: T.font, fontSize: 12, fontWeight: 500,
+                            padding: '5px 10px',
+                            cursor: 'pointer',
+                            display: 'inline-flex', alignItems: 'baseline', gap: 6,
+                          }}
+                        >
+                          {label || 'Add'}
+                          <span style={{ fontFamily: T.mono, fontSize: 10, color: sel ? '#000' : T.dim }}>{tmpl.rateBpm}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div style={{ fontSize: 12, color: T.text, fontWeight: 500, lineHeight: 1.3 }}>
-                  {tmpl.name}
-                </div>
-                <div style={{ fontSize: 10, color: T.dim, fontFamily: T.mono, marginTop: 3 }}>
-                  {tmpl.rateBpm} BPM{tmpl.phaseSpread > 0 ? ` · ${tmpl.phaseSpread}°` : ''}
-                </div>
-              </button>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>

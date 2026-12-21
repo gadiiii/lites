@@ -71,7 +71,7 @@ export default function XYPad({ pan, tilt, onChange, size = 150 }: Props) {
         />
       </div>
 
-      <span style={{ fontFamily: T.mono, fontSize: 9, color: T.muted, letterSpacing: '0.06em', userSelect: 'none' }}>
+      <span style={{ fontFamily: T.mono, fontSize: 10, color: T.muted, letterSpacing: '0.06em', userSelect: 'none' }}>
         PAN {String(pan).padStart(3, '0')} · TILT {String(tilt).padStart(3, '0')}
       </span>
     </div>

@@ -101,7 +101,7 @@ export default function FixtureCircle({ fixtureId, ws }: Props) {
       <Circle
         radius={R_OUTER}
         fill={T.surface}
-        stroke={isSelected ? T.accent : T.border2}
+        stroke={isSelected ? T.accent : isOn ? T.border2 : '#555555'}
         strokeWidth={isSelected ? 2.5 : 1.5}
         shadowColor={isOn ? glowColor : undefined}
         shadowBlur={isOn ? 24 : 0}
@@ -135,7 +135,7 @@ export default function FixtureCircle({ fixtureId, ws }: Props) {
       {/* Name label */}
       <Text
         text={fixture.name}
-        fontSize={10}
+        fontSize={11}
         fontFamily={T.mono}
         fill={isSelected ? T.text : T.muted}
         align="center"

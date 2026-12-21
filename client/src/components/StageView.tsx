@@ -2,9 +2,10 @@
  * StageView.tsx — Konva canvas stage for fixture placement.
  *
  * View transform (client-local, never persisted):
- *   - wheel: zoom toward the pointer (clamped 0.3–3×)
+ *   - starts fitted to the rig, and re-fits on resize until the user moves it
+ *   - wheel or two-finger pinch: zoom toward the pointer (clamped 0.3–3×)
  *   - drag empty space: pan (fixture drags win — nearest draggable ancestor)
- *   - double-click empty space (or the ⌂ button): reset view
+ *   - double-click/double-tap empty space (or the Fit button): fit the rig
  *
  * Optional stage-plot background image renders behind fixtures in world
  * coordinates, so it pans/zooms with them. Clicking the background deselects.
@@ -18,16 +19,40 @@ import FixtureCircle from './FixtureCircle.js';
 import { T } from '../theme.js';
 import { Btn } from '../ui.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
+import { useCoarsePointer } from '../useViewport.js';
 
 interface Props {
   ws: ReturnType<typeof useWebSocket>;
+  /** When set (phones/tablets), shows a Fixtures button that calls it */
+  onShowFixtures?: () => void;
+}
+
+/** World-space margin around fixtures when fitting: ring radius + label. */
+const FIT_PAD = 56;
+const FIT_MAX_SCALE = 1.5;
+
+/** View that shows every fixture, centred, inside a w×h viewport. */
+export function fitView(points: { x: number; y: number }[], w: number, h: number) {
+  if (points.length === 0 || w <= 0 || h <= 0) return { scale: 1, x: 0, y: 0 };
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of points) {
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+  }
+  minX -= FIT_PAD; maxX += FIT_PAD; minY -= FIT_PAD; maxY += FIT_PAD + 16; // label below ring
+  const scale = Math.max(MIN_SCALE, Math.min(FIT_MAX_SCALE, w / (maxX - minX), h / (maxY - minY)));
+  return {
+    scale,
+    x: w / 2 - ((minX + maxX) / 2) * scale,
+    y: h / 2 - ((minY + maxY) / 2) * scale,
+  };
 }
 
 const MIN_SCALE = 0.3;
 const MAX_SCALE = 3;
 const ZOOM_FACTOR = 1.08;
 
-export default function StageView({ ws }: Props) {
+export default function StageView({ ws, onShowFixtures }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [size, setSize] = useState({ width: 800, height: 600 });
@@ -39,6 +64,19 @@ export default function StageView({ ws }: Props) {
   const setSelected = useShowStore((s) => s.setSelectedFixture);
   const stageBackground = useShowStore((s) => s.stageBackground);
   const addToast = useShowStore((s) => s.addToast);
+  const selectedCount = useShowStore((s) => s.selectedFixtureIds.length);
+  const coarse = useCoarsePointer();
+
+  // Auto-fit until the user zooms or pans by hand
+  const autoFit = useRef(true);
+  const positionCount = useShowStore((s) => Object.keys(s.fixturePositions).length);
+  const fit = useCallback(() => {
+    const pts = Object.values(useShowStore.getState().fixturePositions);
+    setView(fitView(pts, size.width, size.height));
+  }, [size.width, size.height]);
+  useEffect(() => {
+    if (autoFit.current) fit();
+  }, [fit, positionCount]);
 
   // Load the background image element when the URL changes
   const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null);
@@ -77,6 +115,7 @@ export default function StageView({ ws }: Props) {
     e.evt.preventDefault();
     const stage = e.target.getStage();
     if (!stage) return;
+    autoFit.current = false;
     const pointer = stage.getPointerPosition();
     if (!pointer) return;
     setView((v) => {
@@ -92,10 +131,39 @@ export default function StageView({ ws }: Props) {
   const handleStageDragEnd = useCallback((e: KonvaEventObject<DragEvent>) => {
     const stage = e.target.getStage();
     if (!stage || e.target !== stage) return;
+    autoFit.current = false;
     setView((v) => ({ ...v, x: stage.x(), y: stage.y() }));
   }, []);
 
-  const resetView = useCallback(() => setView({ scale: 1, x: 0, y: 0 }), []);
+  const resetView = useCallback(() => {
+    autoFit.current = true;
+    fit();
+  }, [fit]);
+
+  // Two-finger pinch: zoom about the midpoint, and pan with it
+  const pinch = useRef<{ dist: number; cx: number; cy: number } | null>(null);
+  const handleTouchMove = useCallback((e: KonvaEventObject<TouchEvent>) => {
+    const t = e.evt.touches;
+    if (t.length !== 2) return;
+    e.evt.preventDefault();
+    const stage = e.target.getStage();
+    if (!stage) return;
+    if (stage.isDragging()) stage.stopDrag();
+    const rect = stage.container().getBoundingClientRect();
+    const ax = t[0].clientX - rect.left, ay = t[0].clientY - rect.top;
+    const bx = t[1].clientX - rect.left, by = t[1].clientY - rect.top;
+    const cur = { dist: Math.hypot(bx - ax, by - ay), cx: (ax + bx) / 2, cy: (ay + by) / 2 };
+    const prev = pinch.current;
+    pinch.current = cur;
+    if (!prev || prev.dist === 0) return;
+    autoFit.current = false;
+    setView((v) => {
+      const scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, v.scale * (cur.dist / prev.dist)));
+      const wx = (prev.cx - v.x) / v.scale, wy = (prev.cy - v.y) / v.scale;
+      return { scale, x: cur.cx - wx * scale, y: cur.cy - wy * scale };
+    });
+  }, []);
+  const handleTouchEnd = useCallback(() => { pinch.current = null; }, []);
 
   const handleStageDblClick = useCallback((e: KonvaEventObject<MouseEvent>) => {
     if (e.target === e.target.getStage() || e.target.name() === 'bg') resetView();
@@ -195,6 +263,9 @@ export default function StageView({ ws }: Props) {
         onClick={handleStageClick}
         onTap={handleStageClick}
         onDblClick={handleStageDblClick}
+        onDblTap={handleStageDblClick as never}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
       >
         <Layer>
           {/* Full bg — catches deselect clicks; sized to the visible viewport */}
@@ -222,6 +293,19 @@ export default function StageView({ ws }: Props) {
         </Layer>
       </Stage>
 
+      {onShowFixtures && (
+        <Btn
+          onClick={onShowFixtures}
+          style={{
+            position: 'absolute', top: 8, left: 8,
+            background: T.surface, boxShadow: T.shadow.sm,
+            color: selectedCount ? T.accent : T.text, borderColor: selectedCount ? T.accent : T.border2,
+          }}
+        >
+          ☰ Fixtures{selectedCount ? ` · ${selectedCount}` : ''}
+        </Btn>
+      )}
+
       {/* View + background controls overlay */}
       <div
         style={{
@@ -234,14 +318,14 @@ export default function StageView({ ws }: Props) {
           background: T.surface,
           border: `1px solid ${T.border}`,
           borderRadius: T.radiusSm,
-          padding: '4px 8px',
+          padding: coarse ? 4 : '4px 8px',
           boxShadow: T.shadow.sm,
         }}
       >
         <span style={{ fontFamily: T.mono, fontSize: 10, color: T.muted, minWidth: 34, textAlign: 'right' }}>
           {Math.round(view.scale * 100)}%
         </span>
-        <Btn size="sm" variant="ghost" onClick={resetView} title="Reset zoom & pan (or double-click the stage)">⌂</Btn>
+        <Btn size="sm" variant="ghost" onClick={resetView} title="Fit all fixtures (or double-click the stage)">Fit</Btn>
         <Btn size="sm" variant="ghost" onClick={() => fileRef.current?.click()} title="Upload a stage-plot background image">BG</Btn>
         {stageBackground && (
           <>

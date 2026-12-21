@@ -3,6 +3,7 @@ import { T } from '../theme.js';
 import { Btn } from '../ui.js';
 import { useShowStore } from '../store/useShowStore.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
+import { useViewportClass } from '../useViewport.js';
 
 interface Props {
   ws: ReturnType<typeof useWebSocket>;
@@ -40,6 +41,18 @@ export default function TopBar({ ws }: Props) {
   );
 
   const masterPct = Math.round((masterDimmer / 255) * 100);
+  const vp = useViewportClass();
+  const compact = vp !== 'wide';
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const close = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', close);
+    return () => window.removeEventListener('pointerdown', close);
+  }, [menuOpen]);
 
   const importRef = useRef<HTMLInputElement>(null);
 
@@ -90,6 +103,50 @@ export default function TopBar({ ws }: Props) {
     }
   }, [shutdownArmed]);
 
+  const fileActions = (
+    <>
+      <Btn size="sm" variant="ghost" onClick={handleExport} title="Export show to JSON">Export</Btn>
+      <label
+        title="Import show from JSON"
+        style={{
+          display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+          border: `1px solid ${T.border2}`, borderRadius: T.radiusSm,
+          color: T.muted, fontFamily: T.mono, fontSize: 10, fontWeight: 600,
+          letterSpacing: '0.06em', textTransform: 'uppercase',
+          padding: '3px 8px', cursor: 'pointer', userSelect: 'none', flexShrink: 0,
+        }}
+      >
+        Import
+        <input ref={importRef} type="file" accept=".json" onChange={handleImportFile} style={{ display: 'none' }} />
+      </label>
+    </>
+  );
+
+  const undoBtn = (
+    <Btn
+      size="sm"
+      variant="ghost"
+      onClick={handleUndo}
+      disabled={!undoAvailable}
+      title={undoAvailable ? `Undo ${undoLabel}` : 'Nothing to undo'}
+      style={{ opacity: undoAvailable ? 1 : 0.4 }}
+    >
+      ↩{(vp === 'wide' || vp === 'narrow') && ' Undo'}
+    </Btn>
+  );
+
+  const shutdownBtn = (
+    <Btn
+      variant={shutdownArmed ? 'danger' : 'ghost'}
+      size="sm"
+      onClick={handleShutdown}
+      title={shutdownArmed ? 'Click again to confirm shutdown' : 'Shut down the lites server'}
+    >
+      <span style={{ fontSize: 13, lineHeight: 1 }}>⏻</span>
+      {shutdownArmed ? 'Confirm?' : 'Off'}
+    </Btn>
+  );
+
   return (
     <header
       style={{
@@ -99,12 +156,14 @@ export default function TopBar({ ws }: Props) {
         borderBottom: `1px solid ${T.border}`,
         display: 'flex',
         alignItems: 'center',
-        padding: '0 14px',
-        gap: 16,
+        padding: compact ? '0 10px' : '0 14px',
+        gap: compact ? 10 : 16,
         flexShrink: 0,
         userSelect: 'none',
       }}
     >
+      {!(vp === 'narrow') && (
+        <>
       {/* Logo */}
       <span
         style={{
@@ -122,6 +181,9 @@ export default function TopBar({ ws }: Props) {
       {/* Separator */}
       <div style={{ width: 1, height: 18, background: T.border }} />
 
+        </>
+      )}
+
       {/* Connection status */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <span
@@ -134,12 +196,14 @@ export default function TopBar({ ws }: Props) {
             flexShrink: 0,
           }}
         />
-        <span style={{ fontFamily: T.mono, fontSize: 11, color: connected ? T.muted : T.danger }}>
-          {connected ? 'connected' : 'reconnecting…'}
-        </span>
+        {(!compact || !connected) && (
+          <span style={{ fontFamily: T.mono, fontSize: 11, color: connected ? T.muted : T.danger }}>
+            {connected ? 'connected' : 'reconnecting…'}
+          </span>
+        )}
       </div>
 
-      <div style={{ flex: 1 }} />
+      {!(vp === 'narrow') && <div style={{ flex: 1 }} />}
 
       {/* Grand Master fader */}
       <div
@@ -148,23 +212,26 @@ export default function TopBar({ ws }: Props) {
           alignItems: 'center',
           gap: 8,
           padding: '0 4px',
+          ...(vp === 'narrow' ? { flex: 1, minWidth: 0 } : {}),
         }}
       >
-        <span
-          style={{
-            fontFamily: T.mono,
-            fontSize: 9,
-            fontWeight: 600,
-            letterSpacing: '0.12em',
-            color: masterDimmer < 255 ? T.accent : T.dim,
-            textTransform: 'uppercase',
-          }}
-        >
-          Master
-        </span>
+        {vp !== 'narrow' && (
+          <span
+            style={{
+              fontFamily: T.mono,
+              fontSize: 10,
+              fontWeight: 600,
+              letterSpacing: '0.12em',
+              color: masterDimmer < 255 ? T.accent : T.dim,
+              textTransform: 'uppercase',
+            }}
+          >
+            Master
+          </span>
+        )}
 
         {/* Slider track */}
-        <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flex: vp === 'narrow' ? 1 : undefined, minWidth: 0 }}>
           <input
             type="range"
             min={0}
@@ -172,8 +239,9 @@ export default function TopBar({ ws }: Props) {
             step={1}
             value={masterDimmer}
             onChange={onMasterChange}
+            aria-label="Grand master"
             style={{
-              width: 100,
+              width: vp === 'narrow' ? '100%' : 100,
               height: 4,
               accentColor: masterDimmer < 255 ? T.accent : T.muted,
               cursor: 'pointer',
@@ -205,9 +273,10 @@ export default function TopBar({ ws }: Props) {
           display: 'flex',
           alignItems: 'center',
           gap: 7,
-          padding: '5px 16px',
+          padding: compact ? '5px 10px' : '5px 16px',
           borderRadius: T.radiusSm,
           border: `1px solid ${blackout ? T.danger : T.border2}`,
+          flexShrink: 0,
           background: blackout ? 'rgba(229,57,53,0.15)' : 'transparent',
           color: blackout ? '#ff6b6b' : T.muted,
           fontFamily: T.mono,
@@ -225,54 +294,44 @@ export default function TopBar({ ws }: Props) {
             width: 8,
             height: 8,
             borderRadius: 1,
-            background: blackout ? T.danger : T.dim,
+            background: blackout ? T.danger : T.faint,
             transition: 'background 0.12s',
           }}
         />
-        Blackout
+        {vp === 'narrow' ? 'B/O' : 'Blackout'}
       </button>
 
-      {/* Undo */}
-      <Btn
-        size="sm"
-        variant="ghost"
-        onClick={handleUndo}
-        disabled={!undoAvailable}
-        title={undoAvailable ? `Undo ${undoLabel}` : 'Nothing to undo'}
-        style={{ opacity: undoAvailable ? 1 : 0.4 }}
-      >
-        ↩ Undo
-      </Btn>
+      {/* Undo stays visible (except on phones, where it's in the menu) */}
+      {vp !== 'narrow' && undoBtn}
 
-      {/* Export / Import */}
-      <Btn size="sm" variant="ghost" onClick={handleExport} title="Export show to JSON">Export</Btn>
-      <label
-        title="Import show from JSON"
-        style={{
-          display: 'inline-flex', alignItems: 'center',
-          border: `1px solid ${T.border2}`, borderRadius: T.radiusSm,
-          color: T.muted, fontFamily: T.mono, fontSize: 10, fontWeight: 600,
-          letterSpacing: '0.06em', textTransform: 'uppercase',
-          padding: '3px 8px', cursor: 'pointer', userSelect: 'none',
-        }}
-      >
-        Import
-        <input ref={importRef} type="file" accept=".json" onChange={handleImportFile} style={{ display: 'none' }} />
-      </label>
-
-      {/* Separator */}
-      <div style={{ width: 1, height: 18, background: T.border }} />
-
-      {/* Shutdown button — two-step confirm */}
-      <Btn
-        variant={shutdownArmed ? 'danger' : 'ghost'}
-        size="sm"
-        onClick={handleShutdown}
-        title={shutdownArmed ? 'Click again to confirm shutdown' : 'Shut down the lites server'}
-      >
-        <span style={{ fontSize: 13, lineHeight: 1 }}>⏻</span>
-        {shutdownArmed ? 'Confirm?' : 'Off'}
-      </Btn>
+      {compact ? (
+        <div ref={menuRef} style={{ position: 'relative' }}>
+          <Btn size="sm" variant={menuOpen ? 'active' : 'ghost'} onClick={() => setMenuOpen((o) => !o)} title="More" aria-haspopup="menu" aria-expanded={menuOpen}>
+            ⋯
+          </Btn>
+          {menuOpen && (
+            <div
+              role="menu"
+              style={{
+                position: 'absolute', right: 0, top: 'calc(100% + 6px)', zIndex: 50,
+                display: 'flex', flexDirection: 'column', gap: 6, padding: 8, minWidth: 150,
+                background: T.surface2, border: `1px solid ${T.border2}`, borderRadius: T.radius,
+                boxShadow: T.shadow.lg,
+              }}
+            >
+              {vp === 'narrow' && undoBtn}
+              {fileActions}
+              {shutdownBtn}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          {fileActions}
+          <div style={{ width: 1, height: 18, background: T.border }} />
+          {shutdownBtn}
+        </>
+      )}
     </header>
   );
 }

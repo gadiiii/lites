@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { Timeline, TimelineEvent, TimelinePlayback, ClientMessage } from '../types.js';
 import { T } from '../theme.js';
 import { Btn, Input, Select, Label, Section, EmptyState } from '../ui.js';
+import { useViewportClass } from '../useViewport.js';
 
 interface TimelinePageProps {
   ws: { send: (msg: ClientMessage) => void };
@@ -22,6 +23,7 @@ export default function TimelinePage({ ws }: TimelinePageProps) {
   })));
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const phone = useViewportClass() === 'narrow';
   const [zoom, setZoom] = useState(1);
 
   const selected = selectedId ? timelines[selectedId] : null;
@@ -40,8 +42,9 @@ export default function TimelinePage({ ws }: TimelinePageProps) {
     <div style={{ display: 'flex', height: '100%', overflow: 'hidden' }}>
       {/* ── Timeline list sidebar ──────────────────────────────────────────────── */}
       <div style={{
-        width: 200,
-        borderRight: `1px solid ${T.border}`,
+        width: phone ? '100%' : 200,
+        borderRight: phone ? 'none' : `1px solid ${T.border}`,
+        ...(phone && selected ? { display: 'none' } : {}),
         display: 'flex',
         flexDirection: 'column',
         flexShrink: 0,
@@ -95,7 +98,13 @@ export default function TimelinePage({ ws }: TimelinePageProps) {
       </div>
 
       {/* ── Timeline editor ────────────────────────────────────────────────────── */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <div style={{ flex: 1, display: phone && !selected ? 'none' : 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {selected && phone && (
+          <div style={{ padding: '6px 10px', borderBottom: `1px solid ${T.border}`, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Btn onClick={() => setSelectedId(null)} aria-label="Back to timelines">‹</Btn>
+            <span style={{ fontWeight: 600, fontSize: 14 }}>{selected.name}</span>
+          </div>
+        )}
         {selected ? (
           <TimelineEditor
             timeline={selected}
@@ -415,7 +424,7 @@ function TimelineRuler({ duration, pxPerMs, labelWidth, onJump }: {
               alignItems: 'flex-start',
             }}
           >
-            <span style={{ fontSize: 9, color: T.muted, marginLeft: 2, paddingTop: 3 }}>
+            <span style={{ fontSize: 10, color: T.muted, marginLeft: 2, paddingTop: 3 }}>
               {ms / 1000}s
             </span>
             <div style={{ width: 1, height: 6, background: T.muted, marginTop: 'auto' }} />
@@ -529,7 +538,7 @@ function EventBlock({ event, pxPerMs, duration, onCommit, onDelete }: EventBlock
       }}
       title={`${event.param}=${event.value} @${snapMs(shownTime)}ms fade${snapMs(shownFade)}ms — drag to move, drag right edge to stretch`}
     >
-      <span style={{ fontSize: 9, color: '#e0f4ff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', pointerEvents: 'none' }}>
+      <span style={{ fontSize: 10, color: '#e0f4ff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', pointerEvents: 'none' }}>
         {event.param}:{event.value}
       </span>
       <button

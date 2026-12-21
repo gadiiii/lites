@@ -14,6 +14,7 @@ import { Btn, Input, Select, Label } from '../ui.js';
 import { useShowStore } from '../store/useShowStore.js';
 import type { SimpleTile, SimpleTileType, SimplePageConfig } from '../types.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
+import { useViewportClass } from '../useViewport.js';
 
 interface Props {
   ws: ReturnType<typeof useWebSocket>;
@@ -119,14 +120,25 @@ export default function SimplePageAdmin({ ws }: Props) {
   const sorted = [...config.tiles].sort((a, b) => a.order - b.order);
   const editingTile = sorted.find((t) => t.id === editing) ?? null;
 
-  const host = typeof window !== 'undefined' ? window.location.host : '';
-  const simpleUrl = `http://${host}/simple`;
+  // A phone can't reach "localhost": when the admin page was opened that way,
+  // point the link/QR at the server's LAN address instead.
+  const [lan, setLan] = useState<{ ips: string[]; port: number } | null>(null);
+  const [ipIdx, setIpIdx] = useState(0);
+  useEffect(() => {
+    fetch('/api/network').then((r) => r.json()).then(setLan).catch(() => setLan(null));
+  }, []);
+  const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+  const host = isLoopback && lan?.ips.length
+    ? `${lan.ips[Math.min(ipIdx, lan.ips.length - 1)]}:${lan.port}`
+    : window.location.host;
+  const simpleUrl = `${window.location.protocol}//${host}/simple`;
+  const phone = useViewportClass() === 'narrow';
 
   return (
-    <div style={{ display: 'flex', height: '100%', overflow: 'hidden', fontFamily: T.font }}>
+    <div style={{ display: 'flex', flexDirection: phone ? 'column' : 'row', height: '100%', overflow: phone ? 'auto' : 'hidden', fontFamily: T.font }}>
 
       {/* ── Left: config + tile list ─────────────────────────────────────── */}
-      <div style={{ width: 340, minWidth: 340, borderRight: `1px solid ${T.border}`, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <div style={{ width: phone ? '100%' : 340, minWidth: phone ? 0 : 340, borderRight: phone ? 'none' : `1px solid ${T.border}`, display: 'flex', flexDirection: 'column', overflow: phone ? 'visible' : 'hidden', flexShrink: 0 }}>
 
         {/* Header */}
         <div style={{ padding: '14px 16px', borderBottom: `1px solid ${T.border}`, flexShrink: 0 }}>
@@ -146,10 +158,24 @@ export default function SimplePageAdmin({ ws }: Props) {
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 10, fontFamily: T.mono, color: T.dim, marginBottom: 3, textTransform: 'uppercase', letterSpacing: '0.1em' }}>Performer URL</div>
               <a href={simpleUrl} target="_blank" rel="noreferrer"
-                style={{ fontSize: 12, fontFamily: T.mono, color: T.accent, textDecoration: 'none', wordBreak: 'break-all' }}>
+                style={{ display: 'block', fontSize: 12, fontFamily: T.mono, color: T.accent, textDecoration: 'none', wordBreak: 'break-all' }}>
                 {simpleUrl}
               </a>
-              <div style={{ fontSize: 10, color: T.dim, marginTop: 6 }}>Scan to open on phone or tablet</div>
+              {isLoopback && lan && lan.ips.length > 1 && (
+                <select
+                  value={ipIdx}
+                  onChange={(e) => setIpIdx(Number(e.target.value))}
+                  aria-label="Network address"
+                  style={{ display: 'block', marginTop: 6, background: T.surface, color: T.text, border: `1px solid ${T.border2}`, borderRadius: T.radiusSm, fontFamily: T.mono, fontSize: 11, padding: '3px 6px' }}
+                >
+                  {lan.ips.map((ip, i) => <option key={ip} value={i}>{ip}</option>)}
+                </select>
+              )}
+              <div style={{ fontSize: 10, color: T.dim, marginTop: 6 }}>
+                {isLoopback && !lan?.ips.length
+                  ? 'No network found — connect this computer to Wi-Fi to use a phone'
+                  : 'Scan to open on a phone or tablet on the same network'}
+              </div>
             </div>
             <QrDisplay url={simpleUrl} />
           </div>
@@ -418,7 +444,7 @@ function PreviewTile({ tile }: { tile: SimpleTile }) {
         {tile.type === 'blackout' ? '⬛' : tile.type === 'flash' ? '⚡' : tile.label}
       </div>
       {tile.type !== 'blackout' && tile.type !== 'flash' && (
-        <div style={{ fontSize: 9, color: 'rgba(255,255,255,0.6)', marginTop: 4, fontFamily: 'monospace' }}>
+        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.6)', marginTop: 4, fontFamily: 'monospace' }}>
           {tile.label}
         </div>
       )}

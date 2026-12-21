@@ -2,11 +2,29 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#141414" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="lites" />
     <title>lites — DMX Controller</title>
     <style>
       *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-      html, body, #root { width: 100%; height: 100%; overflow: hidden; background: #111; }
+      html, body, #root { width: 100%; height: 100%; overflow: hidden; background: #0c0c0c; }
+      html { -webkit-text-size-adjust: 100%; }
+      body { overscroll-behavior: none; }
+      * { -webkit-tap-highlight-color: transparent; }
+      button, label, select, input { touch-action: manipulation; }
+      button:focus-visible, select:focus-visible, input:focus-visible, [role=slider]:focus-visible {
+        outline: 2px solid #f97316; outline-offset: 2px;
+      }
+      @keyframes lites-drawer-in { from { transform: translateX(100%); } to { transform: none; } }
+      /* Touch screens: every control at least 40px tall (Apple HIG ~44) */
+      @media (pointer: coarse) {
+        button, select, input:not([type=range]):not([type=color]):not([type=checkbox]) { min-height: 40px; }
+        button { min-width: 40px; }
+      }
     </style>
   </head>
   <body>
