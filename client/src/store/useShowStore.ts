@@ -51,6 +51,8 @@ interface ShowStore {
   presets: Record<string, Preset>;
   effectTemplates: EffectTemplate[];
   effectInstances: EffectInstance[];
+  /** Show tempo; `beat` was the beat clock at performance.now() = `at` */
+  tempo: { bpm: number; beat: number; at: number };
   cuelists: Record<string, Cuelist>;
   cuelistPlayback: Record<string, CuelistPlayback>;
   simplePageConfig: SimplePageConfig;
@@ -94,6 +96,7 @@ interface ShowStore {
 
   /** Effect instances changed */
   applyEffectsUpdate: (instances: EffectInstance[]) => void;
+  applyTempoUpdate: (bpm: number, beat: number) => void;
 
   /** Cuelist or playback changed */
   applyCuelistsUpdate: (cuelists: Record<string, Cuelist>, playback: Record<string, CuelistPlayback>) => void;
@@ -165,6 +168,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
   presets: {},
   effectTemplates: [],
   effectInstances: [],
+  tempo: { bpm: 120, beat: 0, at: 0 },
   cuelists: {},
   cuelistPlayback: {},
   simplePageConfig: { title: 'Performer View', columns: 3, tiles: [] },
@@ -229,6 +233,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
   applyPresetsUpdate: (presets) => set({ presets }),
 
   applyEffectsUpdate: (effectInstances) => set({ effectInstances }),
+  applyTempoUpdate: (bpm, beat) => set({ tempo: { bpm, beat, at: performance.now() } }),
 
   applyCuelistsUpdate: (cuelists, cuelistPlayback) => set({ cuelists, cuelistPlayback }),
 

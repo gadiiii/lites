@@ -1,209 +1,174 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { EffectOptions } from '@lites/shared';
 import { T } from '../theme.js';
-import { Btn, Input, Badge, EmptyState } from '../ui.js';
+import { Btn } from '../ui.js';
 import { useShowStore } from '../store/useShowStore.js';
+import { useCoarsePointer, useViewportClass } from '../useViewport.js';
 import type { EffectTemplate, EffectInstance } from '../types.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
+import { BEATS, Chip, EffectControls, FixturePicker, hueSweep, supportsEffect } from './EffectControls.js';
+import { TempoBar } from './Tempo.js';
 
-interface Props { ws: ReturnType<typeof useWebSocket>; }
+type Ws = ReturnType<typeof useWebSocket>;
+interface Props { ws: Ws; }
 
-type Category = 'all' | 'dimmer' | 'color' | 'rgb';
+const CATEGORIES: { id: EffectTemplate['category']; label: string; color: string }[] = [
+  { id: 'rgb',      label: 'Color',          color: '#4ade80' },
+  { id: 'movement', label: 'Movement',       color: '#60a5fa' },
+  { id: 'dimmer',   label: 'Dimmer',         color: '#d4d4d4' },
+  { id: 'color',    label: 'Single channel', color: '#f97316' },
+];
+const categoryRank = new Map(CATEGORIES.map((c, i) => [c.id, i]));
 
 const WAVEFORM_ICONS: Record<string, string> = {
-  sine: '∿',
-  square: '⊓',
-  triangle: '⋀',
-  sawtooth: '⟋',
-  random: '⚡',
+  sine: '∿', square: '⊓', triangle: '⋀', sawtooth: '⟋', random: '⚡',
+};
+const SHAPE_ICONS: Record<string, string> = {
+  circle: '○', figure8: '∞', pan: '↔', tilt: '↕', random: '⚡',
 };
 
-const CATEGORY_COLORS: Record<string, string> = {
-  dimmer: '#888',
-  color: '#f97316',
-  rgb: '#4ade80',
-};
+/** A look at the effect: its colors, its path, or its waveform. */
+function EffectIcon({ template: t }: { template: EffectTemplate }) {
+  if (t.kind === 'hue') {
+    return <span aria-hidden style={{ width: 28, height: 14, borderRadius: 4, flexShrink: 0, background: hueSweep(t.hueFrom ?? 0, t.hueTo ?? 360, t.saturation ?? 100) }} />;
+  }
+  const color = CATEGORIES.find((c) => c.id === t.category)?.color;
+  return <span aria-hidden style={{ width: 28, textAlign: 'center', fontSize: 16, flexShrink: 0, color }}>{t.kind === 'move' ? SHAPE_ICONS[t.shape ?? 'circle'] : WAVEFORM_ICONS[t.waveform]}</span>;
+}
 
-// ── AddEffectPanel ────────────────────────────────────────────────────────────
-function AddEffectPanel({
-  template,
-  fixtures,
-  onAdd,
-  onClose,
-}: {
+// ── Adding ────────────────────────────────────────────────────────────────────
+function AddEffectPanel({ template, onAdd, onClose }: {
   template: EffectTemplate;
-  fixtures: Record<string, { name: string }>;
-  onAdd: (fixtureIds: string[], overrides: { rateBpm?: number; min?: number; max?: number; phaseSpread?: number }) => void;
+  onAdd: (fixtureIds: string[], options: EffectOptions) => void;
   onClose: () => void;
 }) {
-  const [selectedFixtures, setSelectedFixtures] = useState<Set<string>>(new Set(Object.keys(fixtures)));
-  const [rateBpm, setRateBpm] = useState(template.rateBpm);
-  const [min, setMin] = useState(template.min);
-  const [max, setMax] = useState(template.max);
-  const [phaseSpread, setPhaseSpread] = useState(template.phaseSpread);
-
-  const toggleFixture = (id: string) => {
-    setSelectedFixtures((s) => {
-      const next = new Set(s);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const inp: React.CSSProperties = {
-    background: T.surface2,
-    border: `1px solid ${T.border}`,
-    borderRadius: T.radiusSm,
-    color: T.text,
-    fontFamily: T.mono,
-    fontSize: 12,
-    padding: '4px 8px',
-    width: 70,
-    outline: 'none',
-  };
-
+  // Start from what's selected on the stage, if this effect works on it
+  const [ids, setIds] = useState<string[]>(() => {
+    const { fixtures, profiles, selectedFixtureIds } = useShowStore.getState();
+    const usable = Object.values(fixtures).filter((f) => supportsEffect(template, f, profiles)).map((f) => f.id);
+    const picked = usable.filter((id) => selectedFixtureIds.includes(id));
+    return picked.length ? picked : usable;
+  });
+  const [options, setOptions] = useState<EffectOptions>({});
   return (
-    <div style={{
-      background: T.surface2,
-      border: `1px solid ${T.accent}`,
-      borderRadius: T.radius,
-      padding: 16,
-      marginBottom: 16,
-    }}>
-      <div style={{ fontWeight: 600, fontSize: 13, color: T.text, marginBottom: 12 }}>
-        Add: {template.name}
+    <section
+      aria-label={`Add ${template.name}`}
+      onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}
+      style={{ background: T.surface, border: `1px solid ${T.accent}`, borderRadius: T.radius, padding: 16, marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 22 }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <EffectIcon template={template} />
+        <h3 style={{ margin: 0, fontWeight: 600, fontSize: 16, color: T.text }}>{template.name}</h3>
       </div>
-
-      {/* Fixture select */}
-      <div style={{ marginBottom: 12 }}>
-        <div style={{ fontSize: 10, color: T.dim, fontFamily: T.mono, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>
-          Apply to fixtures
-        </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {Object.entries(fixtures).map(([id, f]) => (
-            <button
-              key={id}
-              onClick={() => toggleFixture(id)}
-              style={{
-                padding: '3px 10px',
-                borderRadius: T.radiusSm,
-                border: `1px solid ${selectedFixtures.has(id) ? T.accent : T.border}`,
-                background: selectedFixtures.has(id) ? T.accentDim : 'none',
-                color: selectedFixtures.has(id) ? T.accent : T.muted,
-                fontFamily: T.font,
-                fontSize: 11,
-                cursor: 'pointer',
-              }}
-            >
-              {f.name}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Overrides */}
-      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 12 }}>
-        <div>
-          <div style={{ fontSize: 10, color: T.dim, fontFamily: T.mono, textTransform: 'uppercase', marginBottom: 4 }}>Rate (BPM)</div>
-          <Input type="number" min={6} max={600} value={rateBpm} onChange={(e) => setRateBpm(Number(e.target.value))} style={{ width: 70 }} />
-        </div>
-        <div>
-          <div style={{ fontSize: 10, color: T.dim, fontFamily: T.mono, textTransform: 'uppercase', marginBottom: 4 }}>Min</div>
-          <Input type="number" min={0} max={255} value={min} onChange={(e) => setMin(Number(e.target.value))} style={{ width: 70 }} />
-        </div>
-        <div>
-          <div style={{ fontSize: 10, color: T.dim, fontFamily: T.mono, textTransform: 'uppercase', marginBottom: 4 }}>Max</div>
-          <Input type="number" min={0} max={255} value={max} onChange={(e) => setMax(Number(e.target.value))} style={{ width: 70 }} />
-        </div>
-        <div>
-          <div style={{ fontSize: 10, color: T.dim, fontFamily: T.mono, textTransform: 'uppercase', marginBottom: 4 }}>Phase °</div>
-          <Input type="number" min={0} max={360} value={phaseSpread} onChange={(e) => setPhaseSpread(Number(e.target.value))} style={{ width: 70 }} />
-        </div>
-      </div>
-
-      <div style={{ display: 'flex', gap: 8 }}>
-        <Btn variant="primary" disabled={selectedFixtures.size === 0} onClick={() => onAdd(Array.from(selectedFixtures), { rateBpm, min, max, phaseSpread })}>
-          Add to Show
+      <FixturePicker template={template} selected={ids} onChange={setIds} />
+      <EffectControls template={template} options={options} onChange={(c) => setOptions((o) => ({ ...o, ...c }))} />
+      {/* Pinned, so starting never needs a scroll to the end of the settings */}
+      <div style={{ display: 'flex', gap: 8, position: 'sticky', bottom: 0, margin: '0 -16px -16px', padding: '12px 16px', background: T.surface, borderTop: `1px solid ${T.border}`, borderRadius: `0 0 ${T.radius}px ${T.radius}px` }}>
+        <Btn variant="primary" disabled={ids.length === 0} onClick={() => onAdd(ids, options)} style={{ minHeight: 44, padding: '0 20px', opacity: ids.length ? 1 : 0.4 }}>
+          Start effect
         </Btn>
-        <Btn variant="ghost" onClick={onClose}>Cancel</Btn>
+        <Btn onClick={onClose} style={{ minHeight: 44, padding: '0 16px' }}>Cancel</Btn>
       </div>
-    </div>
+    </section>
   );
 }
 
-// ── Active Effect Row ─────────────────────────────────────────────────────────
-function EffectInstanceRow({
-  instance,
-  templates,
-  fixtures,
-  onToggle,
-  onRemove,
-}: {
-  instance: EffectInstance;
-  templates: EffectTemplate[];
-  fixtures: Record<string, { name: string }>;
-  onToggle: (active: boolean) => void;
-  onRemove: () => void;
+// ── Running effects ───────────────────────────────────────────────────────────
+const SEND_EVERY_MS = 60;
+
+/**
+ * Local edits win until the server has caught up, so a slider being dragged
+ * doesn't jump back to an older echoed value.
+ */
+function useLiveEdit(ws: Ws, instance: EffectInstance) {
+  const [draft, setDraft] = useState<EffectOptions>({});
+  const pending = useRef<EffectOptions>({});
+  const sendTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const id = instance.id;
+
+  const flush = useRef(() => {});
+  flush.current = () => {
+    sendTimer.current = null;
+    if (Object.keys(pending.current).length === 0) return;
+    ws.send({ type: 'updateEffect', instanceId: id, changes: pending.current });
+    pending.current = {};
+  };
+  useEffect(() => () => {
+    if (sendTimer.current) clearTimeout(sendTimer.current);
+    if (settleTimer.current) clearTimeout(settleTimer.current);
+    flush.current(); // don't lose the last move of a drag
+  }, []);
+
+  const edit = (changes: EffectOptions) => {
+    setDraft((d) => ({ ...d, ...changes }));
+    pending.current = { ...pending.current, ...changes };
+    sendTimer.current ??= setTimeout(() => flush.current(), SEND_EVERY_MS);
+    if (settleTimer.current) clearTimeout(settleTimer.current);
+    settleTimer.current = setTimeout(() => setDraft({}), 600);
+  };
+  return { options: { ...instance, ...draft } as EffectOptions, edit };
+}
+
+function EffectInstanceRow({ ws, instance, template, open, onOpen }: {
+  ws: Ws; instance: EffectInstance; template: EffectTemplate | undefined; open: boolean; onOpen: () => void;
 }) {
-  const tmpl = templates.find((t) => t.id === instance.templateId);
+  const fixtures = useShowStore((s) => s.fixtures);
+  const coarse = useCoarsePointer();
+  const { options, edit } = useLiveEdit(ws, instance);
+  const name = template?.name ?? instance.templateId;
+  const { active } = instance;
+  const names = instance.fixtureIds.map((id) => fixtures[id]?.name ?? 'deleted fixture');
+  const speed = (options.tempoSync ?? template?.tempoSync)
+    ? `Tempo, ${BEATS.find((b) => b.mult === (options.tempoMultiplier ?? template?.tempoMultiplier ?? 1))?.label ?? 'custom'}`
+    : `${options.rateBpm ?? template?.rateBpm}/min`;
+  const size = coarse ? 44 : 34;
 
   return (
-    <div style={{
-      display: 'flex',
-      alignItems: 'center',
-      gap: 12,
-      padding: '8px 12px',
-      borderBottom: `1px solid ${T.border}`,
-      opacity: instance.active ? 1 : 0.5,
-    }}>
-      {/* Toggle */}
-      <button
-        onClick={() => onToggle(!instance.active)}
-        title={instance.active ? 'Pause effect' : 'Resume effect'}
-        style={{
-          width: 28,
-          height: 28,
-          borderRadius: '50%',
-          border: `2px solid ${instance.active ? T.accent : T.border}`,
-          background: instance.active ? T.accentDim : 'none',
-          color: instance.active ? T.accent : T.dim,
-          cursor: 'pointer',
-          fontSize: 12,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          flexShrink: 0,
-        }}
-      >
-        {instance.active ? '●' : '○'}
-      </button>
-
-      {/* Effect info */}
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 13, color: T.text, fontWeight: 500 }}>
-          {tmpl?.name ?? instance.templateId}
-          <span style={{ marginLeft: 8, fontSize: 10, color: CATEGORY_COLORS[tmpl?.category ?? ''] ?? T.dim, fontFamily: T.mono }}>
-            {WAVEFORM_ICONS[tmpl?.waveform ?? '']} {tmpl?.param}
+    <li style={{ borderBottom: `1px solid ${T.border}`, background: open ? T.surface : undefined }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 12px' }}>
+        <button
+          onClick={() => ws.send({ type: 'toggleEffect', instanceId: instance.id, active: !active })}
+          aria-label={`${active ? 'Pause' : 'Start'} ${name}`}
+          title={active ? 'Pause' : 'Start'}
+          style={{
+            width: size, height: size, borderRadius: '50%', flexShrink: 0, cursor: 'pointer', fontSize: 13,
+            border: `2px solid ${active ? T.accent : T.border2}`, background: active ? T.accentDim : 'none', color: active ? '#fff' : T.muted,
+          }}
+        >
+          {active ? '❚❚' : '▶'}
+        </button>
+        <button
+          onClick={onOpen}
+          aria-expanded={open}
+          disabled={!template}
+          style={{ flex: 1, minWidth: 0, minHeight: 44, display: 'flex', alignItems: 'center', gap: 10, background: 'none', border: 'none', padding: 0, textAlign: 'left', cursor: 'pointer', fontFamily: T.font }}
+        >
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <span style={{ display: 'block', fontSize: 14, fontWeight: 600, color: active ? T.text : T.muted }}>{name}</span>
+            <span style={{ display: 'block', fontSize: 12, color: T.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {active ? '' : 'Paused · '}{speed} · {names.length > 2 ? `${names.length} fixtures` : names.join(', ')}
+            </span>
           </span>
-        </div>
-        <div style={{ fontSize: 11, color: T.dim, fontFamily: T.mono, marginTop: 2 }}>
-          {instance.fixtureIds.map((id) => fixtures[id]?.name ?? id).join(' · ')}
-        </div>
+          <span aria-hidden style={{ color: T.muted, fontSize: 12, transform: open ? 'rotate(90deg)' : undefined }}>▶</span>
+        </button>
       </div>
-
-      {/* Rate */}
-      <div style={{ fontFamily: T.mono, fontSize: 11, color: T.muted, flexShrink: 0 }}>
-        {instance.rateBpm ?? tmpl?.rateBpm} BPM
-      </div>
-
-      {/* Remove */}
-      <button
-        onClick={onRemove}
-        style={{ background: 'none', border: `1px solid ${T.border}`, borderRadius: T.radiusSm, color: T.danger, fontFamily: T.font, fontSize: 11, padding: '3px 8px', cursor: 'pointer', flexShrink: 0 }}
-      >
-        Remove
-      </button>
-    </div>
+      {open && template && (
+        <div style={{ padding: '10px 14px 18px', display: 'flex', flexDirection: 'column', gap: 22 }}>
+          <EffectControls template={template} options={options} onChange={edit} />
+          <FixturePicker
+            template={template}
+            selected={instance.fixtureIds}
+            onChange={(fixtureIds) => { if (fixtureIds.length) ws.send({ type: 'updateEffect', instanceId: instance.id, changes: { fixtureIds } }); }}
+          />
+        </div>
+      )}
+      {(open || !template) && (
+        <div style={{ padding: '0 14px 14px' }}>
+          <Btn variant="danger" onClick={() => ws.send({ type: 'removeEffect', instanceId: instance.id })} style={{ minHeight: size }}>Remove effect</Btn>
+        </div>
+      )}
+    </li>
   );
 }
 
@@ -239,221 +204,129 @@ function groupFamilies(templates: EffectTemplate[]): Family[] {
 }
 
 // ── Main EffectsPage ──────────────────────────────────────────────────────────
+const SectionHead = ({ children }: { children: React.ReactNode }) => (
+  <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, padding: '10px 12px', background: T.panel, borderBottom: `1px solid ${T.border}` }}>{children}</div>
+);
+const headText: React.CSSProperties = { margin: 0, fontSize: 14, fontWeight: 600, color: T.text };
+
 export default function EffectsPage({ ws }: Props) {
-  const effectTemplates = useShowStore((s) => s.effectTemplates);
-  const effectInstances = useShowStore((s) => s.effectInstances);
-  const fixtures = useShowStore((s) => s.fixtures);
+  const templates = useShowStore((s) => s.effectTemplates);
+  const instances = useShowStore((s) => s.effectInstances);
+  const wide = useViewportClass() === 'wide';
+  const coarse = useCoarsePointer();
 
-  const [categoryFilter, setCategoryFilter] = useState<Category>('all');
-  const [addingTemplate, setAddingTemplate] = useState<EffectTemplate | null>(null);
+  const [category, setCategory] = useState<EffectTemplate['category'] | 'all'>('all');
   const [query, setQuery] = useState('');
+  const [adding, setAdding] = useState<EffectTemplate | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const runningRef = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (addingTemplate) panelRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }, [addingTemplate]);
+    if (adding) panelRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, [adding]);
 
-  const filteredTemplates = useMemo(() => {
+  const byId = useMemo(() => new Map(templates.map((t) => [t.id, t])), [templates]);
+  const families = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return effectTemplates.filter((t) =>
-      (categoryFilter === 'all' || t.category === categoryFilter) &&
-      (!q || t.name.toLowerCase().includes(q) || t.param.toLowerCase().includes(q)));
-  }, [effectTemplates, categoryFilter, query]);
-  const families = useMemo(() => groupFamilies(filteredTemplates), [filteredTemplates]);
+    return groupFamilies(templates.filter((t) =>
+      !t.legacy && (category === 'all' || t.category === category) &&
+      (!q || t.name.toLowerCase().includes(q) || t.param.toLowerCase().includes(q))))
+      .sort((a, b) => categoryRank.get(a.variants[0].tmpl.category)! - categoryRank.get(b.variants[0].tmpl.category)!);
+  }, [templates, category, query]);
 
-  const handleAdd = (
-    template: EffectTemplate,
-    fixtureIds: string[],
-    overrides: { rateBpm?: number; min?: number; max?: number; phaseSpread?: number }
-  ) => {
-    ws.send({ type: 'addEffect', templateId: template.id, fixtureIds, ...overrides });
-    setAddingTemplate(null);
+  const running = instances.filter((i) => i.active);
+
+  const handleAdd = (template: EffectTemplate, fixtureIds: string[], options: EffectOptions) => {
+    ws.send({ type: 'addEffect', templateId: template.id, fixtureIds, ...options });
+    setAdding(null);
+    runningRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   };
 
-  const categories: { id: Category; label: string }[] = [
-    { id: 'all', label: 'All' },
-    { id: 'dimmer', label: 'Dimmer' },
-    { id: 'color', label: 'Color' },
-    { id: 'rgb', label: 'RGB' },
-  ];
+  const runningList = (
+    <section
+      ref={runningRef}
+      aria-label="Effects in this show"
+      style={wide ? { width: 380, flexShrink: 0, overflowY: 'auto', borderRight: `1px solid ${T.border}` } : undefined}
+    >
+      <SectionHead>
+        <h2 style={headText}>In this show</h2>
+        <span style={{ fontSize: 12, color: T.muted }}>{instances.length > 0 && `${running.length} running`}</span>
+        {running.length > 1 && (
+          <Btn
+            onClick={() => running.forEach((i) => ws.send({ type: 'toggleEffect', instanceId: i.id, active: false }))}
+            style={{ marginLeft: 'auto', minHeight: coarse ? 40 : undefined }}
+          >
+            Pause all
+          </Btn>
+        )}
+      </SectionHead>
+      {instances.length === 0 ? (
+        <div style={{ padding: 16, color: T.muted, fontSize: 13 }}>No effects yet. Pick one from the library to start it.</div>
+      ) : (
+        <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+          {instances.map((inst) => (
+            <EffectInstanceRow
+              key={inst.id} ws={ws} instance={inst} template={byId.get(inst.templateId)}
+              open={openId === inst.id} onOpen={() => setOpenId((o) => (o === inst.id ? null : inst.id))}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
 
-  return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      {/* Active effects panel */}
-      <div style={{
-        borderBottom: `1px solid ${T.border}`,
-        flexShrink: 0,
-        maxHeight: '40%',
-        display: 'flex',
-        flexDirection: 'column',
-        overflow: 'hidden',
-      }}>
-        <div style={{
-          padding: '10px 16px',
-          borderBottom: `1px solid ${T.border}`,
-          background: T.surface,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          flexShrink: 0,
-        }}>
-          <span style={{ fontFamily: T.mono, fontSize: 11, color: T.muted, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-            Active Effects
-          </span>
-          {effectInstances.filter((i) => i.active).length > 0 && (
-            <span style={{
-              background: T.accent,
-              color: '#000',
-              borderRadius: 10,
-              fontSize: 10,
-              fontWeight: 700,
-              padding: '1px 6px',
-              fontFamily: T.mono,
-            }}>
-              {effectInstances.filter((i) => i.active).length}
-            </span>
-          )}
+  const library = (
+    <section aria-label="Effect library" style={wide ? { flex: 1, minWidth: 0, overflowY: 'auto' } : undefined}>
+      <SectionHead>
+        <h2 style={headText}>Library</h2>
+        <input
+          type="search" value={query} onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search effects…" aria-label="Search effects"
+          style={{
+            flex: '1 1 140px', minWidth: 0, maxWidth: wide ? 260 : undefined, minHeight: coarse ? 40 : 28,
+            background: T.surface2, border: `1px solid ${T.border2}`, borderRadius: T.radiusSm,
+            color: T.text, fontFamily: T.font, fontSize: 13, padding: '0 10px',
+          }}
+        />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          <Chip on={category === 'all'} onClick={() => setCategory('all')}>All</Chip>
+          {CATEGORIES.map((c) => <Chip key={c.id} on={category === c.id} onClick={() => setCategory(c.id)}>{c.label}</Chip>)}
         </div>
-
-        <div style={{ overflowY: 'auto', flex: 1 }}>
-          {effectInstances.length === 0 ? (
-            <div style={{ padding: '16px 16px', color: T.dim, fontSize: 12 }}>
-              No effects running. Select a template below to add one.
+      </SectionHead>
+      <div style={{ padding: 12 }}>
+        <div ref={panelRef} style={{ scrollMarginTop: 12 }} />
+        {adding && (
+          <AddEffectPanel key={adding.id} template={adding} onAdd={(ids, options) => handleAdd(adding, ids, options)} onClose={() => setAdding(null)} />
+        )}
+        {families.length === 0 && <div style={{ color: T.muted, fontSize: 13, padding: 12 }}>No effects match{query ? ` “${query}”` : ''}.</div>}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(220px, 100%), 1fr))', gap: 8 }}>
+          {families.map((f) => (
+            <div key={`${f.category}:${f.family}`} style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: T.radius, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <EffectIcon template={f.variants[0].tmpl} />
+                <span style={{ fontSize: 14, color: T.text, fontWeight: 600, flex: 1, minWidth: 0 }}>{f.family}</span>
+                {!f.variants[0].tmpl.kind && <span style={{ fontSize: 11, color: T.muted }}>{f.variants[0].tmpl.param}</span>}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {f.variants.map(({ tmpl, label }) => (
+                  <Chip key={tmpl.id} on={adding?.id === tmpl.id} aria-label={`Set up ${tmpl.name}`} onClick={() => setAdding(adding?.id === tmpl.id ? null : tmpl)}>
+                    {label || 'Set up'}
+                  </Chip>
+                ))}
+              </div>
             </div>
-          ) : (
-            effectInstances.map((inst) => (
-              <EffectInstanceRow
-                key={inst.id}
-                instance={inst}
-                templates={effectTemplates}
-                fixtures={fixtures}
-                onToggle={(active) => ws.send({ type: 'toggleEffect', instanceId: inst.id, active })}
-                onRemove={() => ws.send({ type: 'removeEffect', instanceId: inst.id })}
-              />
-            ))
-          )}
+          ))}
         </div>
       </div>
+    </section>
+  );
 
-      {/* Effect library */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        <div style={{
-          padding: '10px 16px',
-          borderBottom: `1px solid ${T.border}`,
-          background: T.surface,
-          display: 'flex',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: 8,
-          flexShrink: 0,
-        }}>
-          <span style={{ fontFamily: T.mono, fontSize: 11, color: T.muted, textTransform: 'uppercase', letterSpacing: '0.08em', marginRight: 8 }}>
-            Effect Library
-          </span>
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search effects…"
-            aria-label="Search effects"
-            style={{
-              flex: '1 1 140px', minWidth: 0, maxWidth: 260,
-              background: T.surface2, border: `1px solid ${T.border2}`, borderRadius: T.radiusSm,
-              color: T.text, fontFamily: T.font, fontSize: 12, padding: '5px 9px', outline: 'none',
-            }}
-          />
-          {categories.map((c) => (
-            <button
-              key={c.id}
-              onClick={() => setCategoryFilter(c.id)}
-              style={{
-                background: categoryFilter === c.id ? T.surface2 : 'none',
-                border: `1px solid ${categoryFilter === c.id ? T.border2 : T.border}`,
-                borderRadius: T.radiusSm,
-                color: categoryFilter === c.id ? T.text : T.muted,
-                fontFamily: T.font,
-                fontSize: 11,
-                padding: '3px 10px',
-                cursor: 'pointer',
-              }}
-            >
-              {c.label}
-            </button>
-          ))}
-          <div style={{ marginLeft: 'auto', color: T.dim, fontSize: 11, fontFamily: T.mono }}>
-            {families.length} effects
-          </div>
-        </div>
-
-        <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
-          <div ref={panelRef} style={{ scrollMarginTop: 8 }} />
-          {addingTemplate && (
-            <AddEffectPanel
-              template={addingTemplate}
-              fixtures={fixtures}
-              onAdd={(fixtureIds, overrides) => handleAdd(addingTemplate, fixtureIds, overrides)}
-              onClose={() => setAddingTemplate(null)}
-            />
-          )}
-
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-            gap: 8,
-          }}>
-            {families.length === 0 && (
-              <div style={{ color: T.dim, fontSize: 12, gridColumn: '1 / -1', padding: 12 }}>No effects match “{query}”.</div>
-            )}
-            {families.map((f) => {
-              const first = f.variants[0].tmpl;
-              const open = f.variants.some((v) => v.tmpl.id === addingTemplate?.id);
-              return (
-                <div
-                  key={`${f.category}:${f.family}`}
-                  style={{
-                    background: open ? T.accentDim : T.surface,
-                    border: `1px solid ${open ? T.accent : T.border}`,
-                    borderRadius: T.radius,
-                    padding: '10px 12px',
-                    display: 'flex', flexDirection: 'column', gap: 8,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ fontSize: 15, color: CATEGORY_COLORS[f.category] }}>{WAVEFORM_ICONS[first.waveform]}</span>
-                    <span style={{ fontSize: 13, color: T.text, fontWeight: 600, flex: 1, minWidth: 0 }}>{f.family}</span>
-                    <span style={{ fontSize: 10, color: CATEGORY_COLORS[f.category], fontFamily: T.mono, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                      {first.param}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                    {f.variants.map(({ tmpl, label }) => {
-                      const sel = addingTemplate?.id === tmpl.id;
-                      return (
-                        <button
-                          key={tmpl.id}
-                          onClick={() => setAddingTemplate(sel ? null : tmpl)}
-                          title={`${tmpl.name} — ${tmpl.rateBpm} BPM`}
-                          style={{
-                            background: sel ? T.accent : T.surface2,
-                            border: `1px solid ${sel ? T.accent : T.border2}`,
-                            borderRadius: T.radiusSm,
-                            color: sel ? '#000' : T.textSub,
-                            fontFamily: T.font, fontSize: 12, fontWeight: 500,
-                            padding: '5px 10px',
-                            cursor: 'pointer',
-                            display: 'inline-flex', alignItems: 'baseline', gap: 6,
-                          }}
-                        >
-                          {label || 'Add'}
-                          <span style={{ fontFamily: T.mono, fontSize: 10, color: sel ? '#000' : T.dim }}>{tmpl.rateBpm}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+  return (
+    <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <TempoBar ws={ws} />
+      <div style={{ flex: 1, minHeight: 0, display: wide ? 'flex' : 'block', overflowY: wide ? 'hidden' : 'auto' }}>
+        {runningList}
+        {library}
       </div>
     </div>
   );

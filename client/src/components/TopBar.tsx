@@ -4,6 +4,7 @@ import { Btn } from '../ui.js';
 import { useShowStore } from '../store/useShowStore.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
 import { useViewportClass } from '../useViewport.js';
+import { TapButton } from './Tempo.js';
 
 interface Props {
   ws: ReturnType<typeof useWebSocket>;
@@ -262,6 +263,9 @@ export default function TopBar({ ws }: Props) {
           {masterPct}%
         </span>
       </div>
+
+      {/* On phones the tap button is on the Effects page */}
+      {vp !== 'narrow' && <TapButton ws={ws} showBpm />}
 
       {/* Separator */}
       <div style={{ width: 1, height: 18, background: T.border }} />

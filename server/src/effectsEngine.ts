@@ -130,7 +130,7 @@ function hue(
   hueFrom: number, hueTo: number, phaseSpread = 0, extra: Partial<EffectTemplate> = {},
 ): EffectTemplate {
   return {
-    id, name, category: 'rgb', kind: 'hue', waveform, param: 'colour', rateBpm, min: 0, max: 255,
+    id, name, category: 'rgb', kind: 'hue', waveform, param: 'color', rateBpm, min: 0, max: 255,
     phaseSpread, hueFrom, hueTo, saturation: 100, spreadMode: 'left-right', ...extra,
   };
 }

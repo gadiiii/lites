@@ -64,6 +64,7 @@ export function useWebSocket() {
     applyPatchUpdate,
     applyPresetsUpdate,
     applyEffectsUpdate,
+    applyTempoUpdate,
     applyCuelistsUpdate,
     applySimplePageUpdate,
     applyGroupsUpdate,
@@ -102,6 +103,9 @@ export function useWebSocket() {
         break;
       case 'effectsUpdate':
         applyEffectsUpdate(msg.effectInstances);
+        break;
+      case 'tempoUpdate':
+        applyTempoUpdate(msg.bpm, msg.beat);
         break;
       case 'cuelistsUpdate':
         applyCuelistsUpdate(msg.cuelists, msg.cuelistPlayback);
@@ -152,6 +156,7 @@ export function useWebSocket() {
     applyPatchUpdate,
     applyPresetsUpdate,
     applyEffectsUpdate,
+    applyTempoUpdate,
     applyCuelistsUpdate,
     applySimplePageUpdate,
     applyGroupsUpdate,
