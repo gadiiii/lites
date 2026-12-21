@@ -280,6 +280,24 @@ export interface SetBlackoutMsg {
   active: boolean;
 }
 
+/** Flip blackout server-side — safe when several controllers race (Companion, MIDI, UI). */
+export interface ToggleBlackoutMsg {
+  type: 'toggleBlackout';
+}
+
+/** Nudge the grand master by `delta` (−255…255), clamped. For rotary encoders. */
+export interface AdjustMasterDimmerMsg {
+  type: 'adjustMasterDimmer';
+  delta: number;
+}
+
+/** Set params on every fixture in a group. */
+export interface SetGroupMsg {
+  type: 'setGroup';
+  groupId: string;
+  params: Partial<FixtureParams>;
+}
+
 export interface SetMasterDimmerMsg {
   type: 'setMasterDimmer';
   /** 0–255. Applied to all physical DMX dimmer channels at output time. Stored params are unchanged. */
@@ -640,6 +658,9 @@ export type ClientMessage =
   | SetFixturesMsg
   | MoveFixtureMsg
   | SetBlackoutMsg
+  | ToggleBlackoutMsg
+  | AdjustMasterDimmerMsg
+  | SetGroupMsg
   | SetMasterDimmerMsg
   | AddFixtureMsg
   | UpdateFixtureMsg
@@ -822,3 +843,38 @@ export type ServerMessage =
   | ShowExportMsg
   | UndoUpdateMsg
   | StageBackgroundUpdateMsg;
+
+// ── Control API (HTTP) ────────────────────────────────────────────────────────
+
+/** Message types accepted by POST /api/control — show operation, not show editing. */
+export const CONTROL_MESSAGE_TYPES = [
+  'setFixture', 'setFixtures', 'setGroup',
+  'setBlackout', 'toggleBlackout', 'setMasterDimmer', 'adjustMasterDimmer',
+  'recallPreset', 'applyScene', 'flash', 'toggleEffect',
+  'cuelistGo', 'cuelistBack', 'cuelistStop', 'jumpToCue',
+  'timelineGo', 'timelineStop', 'timelineJump',
+] as const;
+
+export interface ControlCueRef {
+  id: string;
+  number: number;
+  label: string;
+}
+
+/** Response of GET /api/status: a compact summary for external controllers. */
+export interface ControlStatus {
+  blackout: boolean;
+  /** 0–255 */
+  masterDimmer: number;
+  cuelists: Array<{
+    id: string;
+    name: string;
+    activeCue: ControlCueRef | null;
+    nextCue: ControlCueRef | null;
+    fading: boolean;
+  }>;
+  presets: Array<{ id: string; name: string }>;
+  groups: Array<{ id: string; name: string; fixtureIds: string[] }>;
+  effects: Array<{ id: string; name: string; active: boolean; fixtureIds: string[] }>;
+  timelines: Array<{ id: string; name: string; playing: boolean; positionMs: number; durationMs: number; loop: boolean }>;
+}

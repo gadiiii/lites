@@ -148,7 +148,7 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
   }
 
   // ── 1. Auth ──────────────────────────────────────────────────────────────────
-  const auth = new Auth(config.adminPassword);
+  const auth = new Auth(config.adminPassword, config.apiKey);
 
   // ── 2. Load show ─────────────────────────────────────────────────────────────
   const persistence = new Persistence(config.showFilePath);
@@ -254,6 +254,38 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
     if (req.method === 'GET' && pathname === '/api/auth/check') {
       const token = (req.headers['authorization'] ?? '').replace('Bearer ', '');
       sendJson(res, auth.isValid(token) ? 200 : 401, { ok: auth.isValid(token), authEnabled: auth.enabled });
+      return;
+    }
+
+    // ── Control API — for Companion, Stream Deck HTTP buttons, scripts ──────
+    // Auth: `Authorization: Bearer <token|API_KEY>` (or ?key=) when auth is on.
+    if (pathname === '/api/status' || pathname === '/api/control') {
+      const bearer = (req.headers['authorization'] ?? '').replace(/^Bearer\s+/i, '');
+      const key = bearer || url.searchParams.get('key') || '';
+      if (!auth.isValid(key)) { sendJson(res, 401, { ok: false, error: 'Unauthorized' }); return; }
+
+      if (req.method === 'GET' && pathname === '/api/status') {
+        sendJson(res, 200, wsServer.getStatus());
+        return;
+      }
+      if (req.method === 'POST' && pathname === '/api/control') {
+        let body: unknown;
+        try { body = JSON.parse(await readBody(req)); }
+        catch { sendJson(res, 400, { ok: false, code: 'PARSE_ERROR', error: 'Body must be JSON' }); return; }
+        // Accept one command or an array run in order (stops at the first failure)
+        const commands = Array.isArray(body) ? body : [body];
+        for (let i = 0; i < commands.length; i++) {
+          const r = await wsServer.executeControl(commands[i]);
+          if (!r.ok) {
+            const status = r.code === 'NOT_FOUND' ? 404 : r.code === 'FORBIDDEN' ? 403 : 400;
+            sendJson(res, status, { ...r, index: i });
+            return;
+          }
+        }
+        sendJson(res, 200, { ok: true, status: wsServer.getStatus() });
+        return;
+      }
+      sendJson(res, 405, { ok: false, error: 'Method not allowed' });
       return;
     }
 
@@ -469,7 +501,8 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
 
 // ── CLI self-execution ────────────────────────────────────────────────────────
 
-if (require.main === module) {
+// (guarded so the module can also be imported under ESM, e.g. by tests)
+if (typeof require !== 'undefined' && require.main === module) {
   startServer()
     .then(({ shutdown }) => {
       const exit = (signal: string) => {

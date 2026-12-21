@@ -15,6 +15,9 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { z } from 'zod';
 import {
   ClientMessage,
+  CONTROL_MESSAGE_TYPES,
+  ControlCueRef,
+  ControlStatus,
   CuelistsUpdateMsg,
   DmxUpdateMsg,
   EffectsUpdateMsg,
@@ -74,6 +77,9 @@ const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('setFixtures'), fixtures: z.record(FixtureParamsPartialSchema) }),
   z.object({ type: z.literal('moveFixture'), fixtureId: z.string().min(1), x: z.number(), y: z.number() }),
   z.object({ type: z.literal('setBlackout'), active: z.boolean() }),
+  z.object({ type: z.literal('toggleBlackout') }),
+  z.object({ type: z.literal('adjustMasterDimmer'), delta: z.number().min(-255).max(255) }),
+  z.object({ type: z.literal('setGroup'), groupId: z.string().min(1), params: FixtureParamsPartialSchema }),
   z.object({ type: z.literal('setMasterDimmer'), value: z.number().min(0).max(255) }),
 
   // Patch CRUD
@@ -166,8 +172,10 @@ const ClientMessageSchema = z.discriminatedUnion('type', [
 /** A client with more than this queued is considered lagging (see broadcastVolatile). */
 const BACKPRESSURE_BYTES = 256 * 1024;
 
+const CONTROL_ALLOWED: Set<string> = new Set(CONTROL_MESSAGE_TYPES);
+
 const SIMPLE_ALLOWED: Set<string> = new Set([
-  'getState', 'setBlackout', 'recallPreset', 'cuelistGo', 'flash', 'applyScene',
+  'getState', 'setBlackout', 'toggleBlackout', 'recallPreset', 'cuelistGo', 'flash', 'applyScene',
 ]);
 
 export class WsServer {
@@ -407,6 +415,100 @@ export class WsServer {
     }
   }
 
+  private setMasterDimmer(value: number): void {
+    const v = Math.max(0, Math.min(255, Math.round(value)));
+    this.engine.setMasterDimmer(v);
+    this.showState = { ...this.showState, masterDimmer: v };
+    this.persistence.scheduleSave(this.showState);
+    this.broadcast({ type: 'dmxUpdate', fixtures: {}, blackout: this.engine.isBlackout(), masterDimmer: v } as DmxUpdateMsg);
+  }
+
+  // ── Control API (HTTP) ────────────────────────────────────────────────────
+
+  /**
+   * Run one show-control command from the HTTP API (POST /api/control).
+   * Goes through the same validation and handlers as WebSocket messages, but
+   * only for CONTROL_MESSAGE_TYPES — editing the show needs the full UI.
+   */
+  async executeControl(input: unknown): Promise<{ ok: true } | { ok: false; code: string; error: string }> {
+    const result = ClientMessageSchema.safeParse(input);
+    if (!result.success) {
+      return { ok: false, code: 'VALIDATION_ERROR', error: result.error.issues.map((i) => `${i.path.join('.') || 'message'}: ${i.message}`).join('; ') };
+    }
+    const msg = result.data as ClientMessage;
+    if (!CONTROL_ALLOWED.has(msg.type)) {
+      return { ok: false, code: 'FORBIDDEN', error: `"${msg.type}" is not a control command` };
+    }
+    const missing = this.findMissingRef(msg);
+    if (missing) return { ok: false, code: 'NOT_FOUND', error: missing };
+    // A stand-in socket captures any error the handler reports
+    let failure: { code: string; error: string } | null = null;
+    const sink = {
+      readyState: WebSocket.OPEN,
+      bufferedAmount: 0,
+      send: (json: string) => {
+        const reply = JSON.parse(json) as ServerMessage;
+        if (reply.type === 'error' && !failure) failure = { code: reply.code, error: reply.message };
+      },
+    } as unknown as WebSocket;
+    this.clientRoles.set(sink, 'admin');
+    await this.dispatch(sink, msg);
+    if (failure) {
+      const f = failure as { code: string; error: string };
+      return { ok: false, code: f.code, error: f.error };
+    }
+    return { ok: true };
+  }
+
+  /** Some engines ignore unknown ids silently; HTTP callers deserve a 404. */
+  private findMissingRef(msg: ClientMessage): string | null {
+    const m = msg as unknown as Record<string, unknown>;
+    if (typeof m.cuelistId === 'string') {
+      const cl = this.cuelistEngine.getCuelists()[m.cuelistId];
+      if (!cl) return `Cuelist "${m.cuelistId}" not found`;
+      if (typeof m.cueId === 'string' && !cl.cues.some((c) => c.id === m.cueId)) return `Cue "${m.cueId}" not found`;
+    }
+    if (typeof m.presetId === 'string' && !this.showState.presets[m.presetId]) return `Preset "${m.presetId}" not found`;
+    if (typeof m.timelineId === 'string' && !this.timelineEngine.getTimelines()[m.timelineId]) return `Timeline "${m.timelineId}" not found`;
+    return null;
+  }
+
+  /** Compact show summary for external controllers (GET /api/status). */
+  getStatus(): ControlStatus {
+    const cuelists = this.cuelistEngine.getCuelists();
+    const playback = this.cuelistEngine.getPlayback();
+    const ref = (c: { id: string; number: number; label: string } | undefined): ControlCueRef | null =>
+      c ? { id: c.id, number: c.number, label: c.label } : null;
+    const templates = new Map(this.effectsEngine.getTemplates().map((t) => [t.id, t.name]));
+    const tlPlayback = this.timelineEngine.getPlayback();
+    return {
+      blackout: this.engine.isBlackout(),
+      masterDimmer: this.engine.getMasterDimmer(),
+      cuelists: Object.values(cuelists).map((cl) => {
+        const pb = playback[cl.id];
+        const idx = pb?.activeCueId ? cl.cues.findIndex((c) => c.id === pb.activeCueId) : -1;
+        return {
+          id: cl.id,
+          name: cl.name,
+          activeCue: ref(idx >= 0 ? cl.cues[idx] : undefined),
+          nextCue: ref(cl.cues[idx + 1]),
+          fading: pb?.playing ?? false,
+        };
+      }),
+      presets: Object.values(this.showState.presets).map((p) => ({ id: p.id, name: p.name })),
+      groups: Object.values(this.patch.getGroups()).map((g) => ({ id: g.id, name: g.name, fixtureIds: g.fixtureIds })),
+      effects: this.effectsEngine.getInstances().map((e) => ({
+        id: e.id, name: templates.get(e.templateId) ?? e.templateId, active: e.active, fixtureIds: e.fixtureIds,
+      })),
+      timelines: Object.values(this.timelineEngine.getTimelines()).map((t) => ({
+        id: t.id, name: t.name,
+        playing: tlPlayback[t.id]?.playing ?? false,
+        positionMs: Math.round(tlPlayback[t.id]?.position ?? 0),
+        durationMs: t.duration, loop: t.loop,
+      })),
+    };
+  }
+
   /** Toggle blackout (called by MIDI/OSC) */
   toggleBlackout(): void {
     const active = !this.engine.isBlackout();
@@ -428,7 +530,11 @@ export class WsServer {
       return;
     }
 
-    const msg = result.data as ClientMessage;
+    await this.dispatch(ws, result.data as ClientMessage);
+  }
+
+  /** Route one validated message. `ws` receives any reply/error. */
+  private async dispatch(ws: WebSocket, msg: ClientMessage): Promise<void> {
     const role = this.clientRoles.get(ws) ?? 'simple';
     if (role === 'simple' && !SIMPLE_ALLOWED.has(msg.type)) {
       this.sendError(ws, 'FORBIDDEN', `Action "${msg.type}" not allowed for performer connections`);
@@ -451,12 +557,22 @@ export class WsServer {
       case 'setBlackout':
         this.handleSetBlackout(msg.active);
         break;
-      case 'setMasterDimmer': {
-        const v = Math.max(0, Math.min(255, Math.round(msg.value)));
-        this.engine.setMasterDimmer(v);
-        this.showState = { ...this.showState, masterDimmer: v };
-        this.persistence.scheduleSave(this.showState);
-        this.broadcast({ type: 'dmxUpdate', fixtures: {}, blackout: this.engine.isBlackout(), masterDimmer: v } as DmxUpdateMsg);
+      case 'setMasterDimmer':
+        this.setMasterDimmer(msg.value);
+        break;
+      case 'adjustMasterDimmer':
+        this.setMasterDimmer(this.engine.getMasterDimmer() + msg.delta);
+        break;
+      case 'toggleBlackout':
+        this.toggleBlackout();
+        break;
+      case 'setGroup': {
+        const group = this.patch.getGroups()[msg.groupId];
+        if (!group) { this.sendError(ws, 'NOT_FOUND', 'Group not found'); break; }
+        const updates: Record<string, Partial<FixtureParams>> = {};
+        for (const id of group.fixtureIds) updates[id] = msg.params as Partial<FixtureParams>;
+        // Not excluded from the broadcast: the sender has no optimistic copy of group edits
+        this.handleSetFixtures(null, updates);
         break;
       }
 
@@ -868,7 +984,7 @@ export class WsServer {
    * jump back), and they're kept out of the live flush for the same reason.
    * Only the changed params go over the wire, not the fixture's full state.
    */
-  private handleSetFixtures(sender: WebSocket, updates: Record<string, Partial<FixtureParams>>): void {
+  private handleSetFixtures(sender: WebSocket | null, updates: Record<string, Partial<FixtureParams>>): void {
     const changed: Record<string, Partial<FixtureParams>> = {};
     for (const [fixtureId, params] of Object.entries(updates)) {
       if (!this.patch.applyFixtureParams(fixtureId, params, { live: false })) {
@@ -880,7 +996,7 @@ export class WsServer {
     if (Object.keys(changed).length === 0) return;
     this.syncStateFromPatch();
     this.persistence.scheduleSave(this.showState);
-    this.broadcastVolatile({ type: 'dmxUpdate', fixtures: changed, blackout: this.engine.isBlackout(), masterDimmer: this.engine.getMasterDimmer() } as DmxUpdateMsg, sender);
+    this.broadcastVolatile({ type: 'dmxUpdate', fixtures: changed, blackout: this.engine.isBlackout(), masterDimmer: this.engine.getMasterDimmer() } as DmxUpdateMsg, sender ?? undefined);
   }
 
   private handleMoveFixture(fixtureId: string, x: number, y: number): void {
