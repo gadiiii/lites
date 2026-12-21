@@ -144,26 +144,59 @@ npm start
 
 ```
 lites/
-├── data/show.json          # Patch, profiles, and fixture positions (auto-saved)
-├── shared/src/protocol.ts  # WebSocket message types (used by both server + client)
-├── server/src/
-│   ├── index.ts            # Entry point / boot sequence
-│   ├── config.ts           # Env-based configuration
-│   ├── dmxEngine.ts        # DMX universe buffer + ENTTEC serial output
-│   ├── patch.ts            # Fixture/profile registry, universe write path
-│   ├── websocket.ts        # WebSocket server + message routing
-│   └── persistence.ts      # Debounced atomic show.json persistence
-└── client/src/
-    ├── store/useShowStore.ts   # Zustand store (fixture params, positions)
-    ├── ws/useWebSocket.ts      # WS hook with rAF throttle
-    └── components/
-        ├── StageView.tsx       # Konva canvas stage
-        ├── FixtureCircle.tsx   # Draggable fixture node
-        ├── ControlPanel.tsx    # Right panel: dimmer + color wheel
-        ├── ColorWheel.tsx      # HSV canvas color picker
-        ├── DimmerSlider.tsx
-        ├── BlackoutButton.tsx  # Latching blackout toggle
-        └── StatusBar.tsx       # Connection indicator
+├── data/show.json              # The show: patch, profiles, looks, cues… (auto-saved)
+├── shared/src/protocol.ts      # WebSocket message types (server + client)
+├── server/
+│   ├── src/
+│   │   ├── index.ts            # Boot sequence, HTTP API, static files
+│   │   ├── dmxEngine.ts        # Frame composer + fixed-rate output loop
+│   │   ├── layers.ts           # Frame composition order (see below)
+│   │   ├── patch.ts            # Fixtures/profiles/groups, base + overlay write paths
+│   │   ├── fadeEngine.ts       # Preset/scene crossfades
+│   │   ├── cuelistEngine.ts    # Cuelists with split fades + follow
+│   │   ├── effectsEngine.ts    # Waveform effects
+│   │   ├── timelineEngine.ts   # Time-coded event playback
+│   │   ├── midi.ts / osc.ts    # External control
+│   │   ├── output/             # ENTTEC USB Pro, Art-Net, sACN, null drivers
+│   │   ├── websocket.ts        # Message routing + broadcast
+│   │   ├── persistence.ts      # Debounced atomic show.json saves
+│   │   └── undo.ts             # Snapshot undo for destructive operations
+│   └── test/                   # Vitest suite (engines, layering, persistence)
+├── client/src/
+│   ├── App.tsx                 # Shell; secondary views are lazy-loaded
+│   ├── store/useShowStore.ts   # Zustand store (selector subscriptions)
+│   ├── ws/useWebSocket.ts      # Connection, reconnect, batched param sends
+│   └── components/             # Stage, fixture list, pages
+└── app/                        # Electron desktop wrapper
+```
+
+### How a DMX frame is built
+
+Every frame (default 40 fps) is composed in layers, lowest priority first:
+
+| Layer | Written by | Notes |
+|-------|------------|-------|
+| Base | Direct edits, presets, cues, fades, MIDI, OSC | The programmer's look; persisted |
+| Overlay | Effects, then timelines | Frame-only — stopping one simply reveals the base |
+| Grand master | Master fader | Scales dimmer channels, or the colour channels of fixtures with no dimmer |
+| Blackout | Blackout button | Zeroes intensity only — pan/tilt/gobo stay put |
+
+The loop is scheduled against absolute times so it doesn't drift.
+
+### Live updates
+
+- While dragging a control, the client merges edits for all selected fixtures into one `setFixtures` message per animation frame.
+- The server applies the edits and sends them to every *other* client (the sender already shows them).
+- Values driven by effects, fades and timelines go out to clients about 10 times a second, and only when they change.
+- A client that falls behind (slow Wi-Fi) is skipped rather than queued, then gets one full update once it catches up.
+
+---
+
+## Testing
+
+```bash
+npm test            # server engine tests (Vitest)
+npm run typecheck   # shared + server + client
 ```
 
 ---
@@ -224,12 +257,13 @@ To add a new profile (e.g. a 5-channel fixture with strobe):
 
 ---
 
-## Keyboard Shortcuts (planned)
+## Keyboard Shortcuts
 
 | Key | Action |
 |-----|--------|
-| `Esc` | Deselect fixture |
+| `Esc` | Deselect fixtures / group |
 | `Space` | Toggle blackout |
+| `⌘Z` / `Ctrl+Z` | Undo last destructive operation |
 
 ---
 
