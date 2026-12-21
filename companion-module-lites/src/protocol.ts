@@ -62,6 +62,7 @@ export interface TimelinePlayback {
 export interface LitesState {
 	blackout: boolean
 	masterDimmer: number
+	tempoBpm: number
 	groups: Record<string, Group>
 	presets: Record<string, Preset>
 	cuelists: Record<string, Cuelist>
@@ -77,6 +78,7 @@ export type ServerMessage =
 	| { type: 'dmxUpdate'; blackout: boolean; masterDimmer: number }
 	| { type: 'presetsUpdate'; presets: Record<string, Preset> }
 	| { type: 'effectsUpdate'; effectInstances: EffectInstance[] }
+	| { type: 'tempoUpdate'; bpm: number }
 	| { type: 'cuelistsUpdate'; cuelists: Record<string, Cuelist>; cuelistPlayback: Record<string, CuelistPlayback> }
 	| { type: 'groupsUpdate'; groups: Record<string, Group> }
 	| { type: 'timelinesUpdate'; timelines: Record<string, Timeline>; playback: Record<string, TimelinePlayback> }
@@ -94,5 +96,8 @@ export type ClientMessage =
 	| { type: 'setGroup'; groupId: string; params: FixtureParams }
 	| { type: 'flash'; fixtureIds: string[]; active: boolean }
 	| { type: 'toggleEffect'; instanceId: string; active: boolean }
+	| { type: 'tapTempo' }
+	| { type: 'setTempo'; bpm: number }
+	| { type: 'adjustTempo'; delta: number }
 	| { type: 'timelineGo' | 'timelineStop'; timelineId: string }
 	| { type: 'timelineJump'; timelineId: string; positionMs: number }

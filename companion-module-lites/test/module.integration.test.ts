@@ -127,7 +127,7 @@ describe('lites Companion module (live server)', () => {
 		expect(cuelistOpt.choices).toEqual([{ id: 'c1', label: 'Main' }])
 		expect(mod.actions.cuelist_jump.options[0].choices.map((c: any) => c.label)).toEqual(['Main: 1 Open', 'Main: 2 Verse'])
 		expect(Object.keys(mod.variableDefs)).toEqual(expect.arrayContaining(['blackout', 'master', 'cl_main_cue', 'tl_intro_time']))
-		expect(mod.presetSections.map((s: any) => s.id)).toEqual(['cuelists', 'presets', 'master', 'groups', 'effects', 'timelines'])
+		expect(mod.presetSections.map((s: any) => s.id)).toEqual(['cuelists', 'presets', 'master', 'tempo', 'groups', 'effects', 'timelines'])
 		expect(mod.presets.cl_c1_go.style.text).toBe('GO\\n$(lites:cl_main_next)')
 	})
 
@@ -184,6 +184,26 @@ describe('lites Companion module (live server)', () => {
 		run('timeline', { timeline: 't1', command: 'rewind' })
 		await until(() => mod.values.tl_intro_state === 'Stopped')
 		expect(fb('timeline_playing', { timeline: 't1' })).toBe(false)
+	})
+
+	it('tempo set, adjust and tap reach the server and update the variable', async () => {
+		run('tempo_set', { bpm: 90 })
+		await until(() => mod.values.tempo === 90)
+		run('tempo_adjust', { delta: 5 })
+		await until(() => mod.values.tempo === 95)
+		for (let i = 0; i < 4; i++) {
+			run('tempo_tap', {})
+			await new Promise((r) => setTimeout(r, 300))
+		}
+		await until(() => mod.values.tempo > 180 && mod.values.tempo < 210) // 300 ms = 200 BPM
+		expect(mod.presets.tempo_tap.style.text).toContain(':tempo)')
+	})
+
+	it('all effects off pauses what is running', async () => {
+		run('effect', { effect: 'e1', mode: 'on' })
+		await until(() => fb('effect_active', { effect: 'e1' }) === true)
+		run('effects_off', {})
+		await until(() => fb('effect_active', { effect: 'e1' }) === false)
 	})
 
 	it('rebuilds dropdowns and presets when the show changes', async () => {

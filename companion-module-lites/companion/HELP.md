@@ -17,13 +17,14 @@ The presets are built from your show and update when you change it:
 - **Cuelists**: GO (shows the next cue, amber while fading), BACK, STOP, a current-cue display, and one button per cue (green when active).
 - **Presets**: one recall button per preset.
 - **Master & blackout**: blackout toggle (red when active), master level display, ±10 %, full.
+- **Tempo**: TAP (shows the current BPM), +1 and −1 BPM.
 - **Groups**: flash (while held), full, off.
-- **Effects**: toggle each effect (blue while running).
+- **Effects**: toggle each effect (blue while running), all effects off.
 - **Timelines**: play/pause with elapsed time (green while playing), stop & rewind.
 
 ### Actions
 
-Cuelist GO / BACK / STOP / jump to cue · Preset recall with fade time · Blackout on / off / toggle · Grand master set / adjust (good on encoders) · Group dimmer, colour and flash · Effect on / off / toggle · Timeline play / pause / toggle / stop & rewind
+Cuelist GO / BACK / STOP / jump to cue · Preset recall with fade time · Blackout on / off / toggle · Grand master set / adjust (good on encoders) · Group dimmer, colour and flash · Effect on / off / toggle · All effects off · Tempo tap / set / adjust (good on encoders) · Timeline play / pause / toggle / stop & rewind
 
 ### Feedbacks
 
@@ -33,5 +34,6 @@ Blackout active · Cue is active · Cuelist fading · Effect running · Timeline
 
 - `blackout`: On / Off
 - `master`: grand master %
+- `tempo`: show tempo in BPM
 - Per cuelist, named after it (e.g. a cuelist called "Main"): `cl_main_name`, `cl_main_cue`, `cl_main_next`, `cl_main_state` (Idle / Fading / Ready / End)
 - Per timeline (e.g. "Intro"): `tl_intro_name`, `tl_intro_state`, `tl_intro_time`, `tl_intro_remaining`

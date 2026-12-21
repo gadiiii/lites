@@ -23,6 +23,7 @@ export function variableDefinitions(s: LitesState, keys: VariableKeys): Companio
 	const defs: CompanionVariableDefinitions = {
 		blackout: { name: 'Blackout (On / Off)' },
 		master: { name: 'Grand master level (%)' },
+		tempo: { name: 'Show tempo (BPM)' },
 	}
 	for (const cl of Object.values(s.cuelists)) {
 		const k = `cl_${keys.cuelists.get(cl.id)}`
@@ -50,6 +51,7 @@ export function variableValues(
 	const v: CompanionVariableValues = {
 		blackout: s.blackout ? 'On' : 'Off',
 		master: dmxToPct(s.masterDimmer),
+		tempo: Math.round(s.tempoBpm),
 	}
 	for (const cl of Object.values(s.cuelists)) {
 		const k = `cl_${keys.cuelists.get(cl.id)}`

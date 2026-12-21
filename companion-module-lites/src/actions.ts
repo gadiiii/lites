@@ -25,6 +25,10 @@ export type ActionsSchema = {
 	group_color: { options: { group: string; color: number | string } }
 	group_flash: { options: { group: string; state: 'on' | 'off' } }
 	effect: { options: { effect: string; mode: OnOffToggle } }
+	effects_off: { options: Record<string, never> }
+	tempo_tap: { options: Record<string, never> }
+	tempo_set: { options: { bpm: number } }
+	tempo_adjust: { options: { delta: number } }
 	timeline: { options: { timeline: string; command: 'play' | 'stop' | 'toggle' | 'rewind' } }
 }
 
@@ -149,6 +153,33 @@ export function UpdateActions(self: ModuleInstance): void {
 				const active = options.mode === 'toggle' ? !inst.active : options.mode === 'on'
 				send({ type: 'toggleEffect', instanceId: inst.id, active })
 			},
+		},
+		effects_off: {
+			name: 'Effect: all off',
+			description: 'Pause every running effect; each can be started again',
+			options: [],
+			callback: () => {
+				for (const e of self.client.state.effectInstances) {
+					if (e.active) send({ type: 'toggleEffect', instanceId: e.id, active: false })
+				}
+			},
+		},
+		tempo_tap: {
+			name: 'Tempo: tap',
+			description: 'Press on the beat. Effects that follow the tempo lock to it.',
+			options: [],
+			callback: () => void send({ type: 'tapTempo' }),
+		},
+		tempo_set: {
+			name: 'Tempo: set BPM',
+			options: [{ id: 'bpm', type: 'number', label: 'BPM', default: 120, min: 30, max: 300, clampValues: true }],
+			callback: ({ options }) => void send({ type: 'setTempo', bpm: Number(options.bpm) }),
+		},
+		tempo_adjust: {
+			name: 'Tempo: adjust',
+			description: 'Speed up or slow down — map to a rotary encoder',
+			options: [{ id: 'delta', type: 'number', label: 'Change (BPM)', default: 1, min: -100, max: 100 }],
+			callback: ({ options }) => void send({ type: 'adjustTempo', delta: Number(options.delta) }),
 		},
 		timeline: {
 			name: 'Timeline: transport',

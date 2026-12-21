@@ -138,6 +138,7 @@ export class LitesClient {
 				this.state = {
 					blackout: p.blackout ?? false,
 					masterDimmer: p.masterDimmer ?? 255,
+					tempoBpm: p.tempoBpm ?? 120,
 					groups: p.groups ?? {},
 					presets: p.presets ?? {},
 					cuelists: p.cuelists ?? {},
@@ -163,6 +164,9 @@ export class LitesClient {
 				break
 			case 'effectsUpdate':
 				s.effectInstances = (msg as Extract<ServerMessage, { type: 'effectsUpdate' }>).effectInstances
+				break
+			case 'tempoUpdate':
+				s.tempoBpm = (msg as Extract<ServerMessage, { type: 'tempoUpdate' }>).bpm
 				break
 			case 'cuelistsUpdate': {
 				const m = msg as Extract<ServerMessage, { type: 'cuelistsUpdate' }>

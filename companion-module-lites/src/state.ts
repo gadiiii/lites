@@ -9,6 +9,7 @@ export function emptyState(): LitesState {
 	return {
 		blackout: false,
 		masterDimmer: 255,
+		tempoBpm: 120,
 		groups: {},
 		presets: {},
 		cuelists: {},

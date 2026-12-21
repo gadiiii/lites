@@ -148,6 +148,42 @@ export function UpdatePresets(self: ModuleInstance, keys: VariableKeys): void {
 		],
 	})
 
+	// ── Tempo ───────────────────────────────────────────────────────────────
+	sections.push({
+		id: 'tempo',
+		name: 'Tempo',
+		definitions: [
+			{
+				id: 'tempo',
+				name: 'Tempo',
+				type: 'simple',
+				presets: [
+					add('tempo_tap', {
+						type: 'simple',
+						name: 'Tap tempo',
+						style: style(`TAP\\n${v('tempo')}`, COLORS.blue, COLORS.white, 18),
+						steps: [{ down: [{ actionId: 'tempo_tap', options: {} }], up: [] }],
+						feedbacks: [],
+					}),
+					add('tempo_up', {
+						type: 'simple',
+						name: 'Tempo +1 BPM',
+						style: style('BPM\\n+1', COLORS.black, COLORS.white, 14),
+						steps: [{ down: [{ actionId: 'tempo_adjust', options: { delta: 1 } }], up: [] }],
+						feedbacks: [],
+					}),
+					add('tempo_down', {
+						type: 'simple',
+						name: 'Tempo −1 BPM',
+						style: style('BPM\\n−1', COLORS.black, COLORS.white, 14),
+						steps: [{ down: [{ actionId: 'tempo_adjust', options: { delta: -1 } }], up: [] }],
+						feedbacks: [],
+					}),
+				],
+			},
+		],
+	})
+
 	// ── Groups: flash (hold) + full / off ───────────────────────────────────
 	const groupDefs: Group[] = byName(Object.values(s.groups)).map((g) => ({
 		id: `group_${g.id}`,
@@ -196,6 +232,15 @@ export function UpdatePresets(self: ModuleInstance, keys: VariableKeys): void {
 		}),
 	)
 	if (effectIds.length) {
+		effectIds.push(
+			add('effects_off', {
+				type: 'simple',
+				name: 'All effects off',
+				style: style('EFFECTS\\nOFF', COLORS.black, COLORS.white, 14),
+				steps: [{ down: [{ actionId: 'effects_off', options: {} }], up: [] }],
+				feedbacks: [],
+			}),
+		)
 		sections.push({ id: 'effects', name: 'Effects', definitions: [{ id: 'effects', name: 'Toggle', type: 'simple', presets: effectIds }] })
 	}
 
