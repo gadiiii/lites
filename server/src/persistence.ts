@@ -51,6 +51,7 @@ const DEFAULT_SHOW: ShowState = {
   presets: {},
   effectTemplates: [], // not persisted, populated by effectsEngine
   effectInstances: [],
+  tempoBpm: 120,
   cuelists: {},
   cuelistPlayback: {}, // not persisted
   simplePageConfig: {
@@ -102,6 +103,7 @@ export class Persistence {
         groups: parsed.groups ?? {},
         presets: parsed.presets ?? {},
         effectInstances: parsed.effectInstances ?? [],
+        tempoBpm: parsed.tempoBpm ?? 120,
         cuelists: parsed.cuelists ?? {},
         simplePageConfig: parsed.simplePageConfig ?? { title: 'Performer View', columns: 3, tiles: [] },
         midiMappings: parsed.midiMappings ?? [],

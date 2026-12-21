@@ -62,31 +62,67 @@ export interface Preset {
 
 export type Waveform = 'sine' | 'square' | 'triangle' | 'sawtooth' | 'random';
 
-export interface EffectTemplate {
-  id: string;
-  name: string;
-  category: 'dimmer' | 'color' | 'rgb';
-  waveform: Waveform;
-  /** Which fixture param this waveform modulates: 'dimmer' | 'red' | 'green' | 'blue' */
-  param: string;
-  rateBpm: number;    // 6–600
-  min: number;        // 0–255
-  max: number;        // 0–255
-  /** Phase offset per fixture in degrees (0 = all in-phase, 120 = three-way spread) */
-  phaseSpread: number;
+/**
+ * What an effect drives:
+ *   param — one channel, between min and max
+ *   hue   — red/green/blue together, sweeping between two hues
+ *   move  — pan and tilt, drawing a shape around the fixture's current aim
+ */
+export type EffectKind = 'param' | 'hue' | 'move';
+
+/** Order in which the phase offset is dealt out to fixtures. */
+export const SPREAD_MODES = ['order', 'left-right', 'right-left', 'center-out', 'random'] as const;
+export type SpreadMode = typeof SPREAD_MODES[number];
+
+export const MOVE_SHAPES = ['circle', 'figure8', 'pan', 'tilt', 'random'] as const;
+export type MoveShape = typeof MOVE_SHAPES[number];
+
+export const TEMPO_MIN = 30;
+export const TEMPO_MAX = 300;
+
+/** Settings an instance can override; undefined = use the template's value. */
+export interface EffectOptions {
+  rateBpm?: number;       // cycles per minute, 1–1200 (ignored while tempoSync is on)
+  min?: number;           // param effects, 0–255
+  max?: number;           // param effects, 0–255
+  /** Phase offset between neighbouring fixtures, in degrees */
+  phaseSpread?: number;
+  spreadMode?: SpreadMode;
+  /** Follow the show tempo instead of rateBpm */
+  tempoSync?: boolean;
+  /** Cycles per beat while following the tempo (0.25 = one cycle every 4 beats) */
+  tempoMultiplier?: number;
+  /** Hue effects: degrees 0–360. Takes the short way round unless 360 apart. */
+  hueFrom?: number;
+  hueTo?: number;
+  saturation?: number;    // hue effects, 0–100
+  size?: number;          // move effects, 0–100 % of full travel
 }
 
-export interface EffectInstance {
+export interface EffectTemplate extends EffectOptions {
+  id: string;
+  name: string;
+  category: 'dimmer' | 'color' | 'rgb' | 'movement';
+  /** Default 'param' */
+  kind?: EffectKind;
+  shape?: MoveShape;
+  waveform: Waveform;
+  /** Param effects: the channel. Hue/move effects: a display label. */
+  param: string;
+  rateBpm: number;
+  min: number;
+  max: number;
+  phaseSpread: number;
+  /** Superseded: still runs in saved shows, hidden from the library */
+  legacy?: boolean;
+}
+
+export interface EffectInstance extends EffectOptions {
   id: string;
   templateId: string;
   fixtureIds: string[];
   active: boolean;
-  startTime: number; // epoch ms, for phase continuity
-  // Per-instance overrides (undefined = use template value)
-  rateBpm?: number;
-  min?: number;
-  max?: number;
-  phaseSpread?: number;
+  startTime: number; // epoch ms
 }
 
 // ── Cuelists ──────────────────────────────────────────────────────────────────
@@ -227,6 +263,8 @@ export interface ShowState {
   effectTemplates: EffectTemplate[];
   /** User-created effect instances (persisted) */
   effectInstances: EffectInstance[];
+  /** Show tempo followed by tempo-synced effects (persisted) */
+  tempoBpm: number;
   cuelists: Record<string, Cuelist>;
   /** Ephemeral playback state — not persisted, server-only runtime */
   cuelistPlayback: Record<string, CuelistPlayback>;
@@ -408,27 +446,31 @@ export interface UpdatePresetMsg {
 }
 
 // Effects
-export interface AddEffectMsg {
+export interface AddEffectMsg extends EffectOptions {
   type: 'addEffect';
   templateId: string;
   fixtureIds: string[];
-  rateBpm?: number;
-  min?: number;
-  max?: number;
-  phaseSpread?: number;
 }
 
 export interface UpdateEffectMsg {
   type: 'updateEffect';
   instanceId: string;
-  changes: {
-    fixtureIds?: string[];
-    active?: boolean;
-    rateBpm?: number;
-    min?: number;
-    max?: number;
-    phaseSpread?: number;
-  };
+  changes: EffectOptions & { fixtureIds?: string[]; active?: boolean };
+}
+
+/** One tap on the beat. Two or more taps in a row set the show tempo. */
+export interface TapTempoMsg {
+  type: 'tapTempo';
+}
+
+export interface SetTempoMsg {
+  type: 'setTempo';
+  bpm: number;
+}
+
+export interface AdjustTempoMsg {
+  type: 'adjustTempo';
+  delta: number;
 }
 
 export interface RemoveEffectMsg {
@@ -681,6 +723,9 @@ export type ClientMessage =
   | UpdateEffectMsg
   | RemoveEffectMsg
   | ToggleEffectMsg
+  | TapTempoMsg
+  | SetTempoMsg
+  | AdjustTempoMsg
   | AddCuelistMsg
   | DeleteCuelistMsg
   | RecordCueMsg
@@ -754,6 +799,14 @@ export interface PresetsUpdateMsg {
 export interface EffectsUpdateMsg {
   type: 'effectsUpdate';
   effectInstances: EffectInstance[];
+}
+
+/** Sent on connect and whenever the tempo changes or is tapped. */
+export interface TempoUpdateMsg {
+  type: 'tempoUpdate';
+  bpm: number;
+  /** Beat clock at send time; the fraction says how far into the beat we are */
+  beat: number;
 }
 
 export interface CuelistsUpdateMsg {
@@ -831,6 +884,7 @@ export type ServerMessage =
   | PatchUpdateMsg
   | PresetsUpdateMsg
   | EffectsUpdateMsg
+  | TempoUpdateMsg
   | CuelistsUpdateMsg
   | SimplePageUpdateMsg
   | GroupsUpdateMsg
@@ -851,6 +905,7 @@ export const CONTROL_MESSAGE_TYPES = [
   'setFixture', 'setFixtures', 'setGroup',
   'setBlackout', 'toggleBlackout', 'setMasterDimmer', 'adjustMasterDimmer',
   'recallPreset', 'applyScene', 'flash', 'toggleEffect',
+  'tapTempo', 'setTempo', 'adjustTempo',
   'cuelistGo', 'cuelistBack', 'cuelistStop', 'jumpToCue',
   'timelineGo', 'timelineStop', 'timelineJump',
 ] as const;
@@ -866,6 +921,7 @@ export interface ControlStatus {
   blackout: boolean;
   /** 0–255 */
   masterDimmer: number;
+  tempoBpm: number;
   cuelists: Array<{
     id: string;
     name: string;

@@ -182,6 +182,7 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
   // ── 6. Init effects engine ───────────────────────────────────────────────────
   const effectsEngine = new EffectsEngine(patch);
   effectsEngine.init(showState.effectInstances ?? []);
+  effectsEngine.setTempo(showState.tempoBpm);
 
   // Need forward reference for wsServer used in engine callbacks
   let wsServer: WsServer;

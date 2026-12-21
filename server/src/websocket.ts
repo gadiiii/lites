@@ -21,6 +21,10 @@ import {
   CuelistsUpdateMsg,
   DmxUpdateMsg,
   EffectsUpdateMsg,
+  TempoUpdateMsg,
+  SPREAD_MODES,
+  TEMPO_MIN,
+  TEMPO_MAX,
   FixtureParams,
   Group,
   MidiMapping,
@@ -63,6 +67,20 @@ const MidiTargetSchema = z.object({
   cuelistId: z.string().optional(),
 });
 
+const EffectOptionsShape = {
+  rateBpm: z.number().min(1).max(1200).optional(),
+  min: z.number().min(0).max(255).optional(),
+  max: z.number().min(0).max(255).optional(),
+  phaseSpread: z.number().min(-360).max(360).optional(),
+  spreadMode: z.enum(SPREAD_MODES).optional(),
+  tempoSync: z.boolean().optional(),
+  tempoMultiplier: z.number().min(1 / 32).max(16).optional(),
+  hueFrom: z.number().min(0).max(360).optional(),
+  hueTo: z.number().min(0).max(360).optional(),
+  saturation: z.number().min(0).max(100).optional(),
+  size: z.number().min(0).max(100).optional(),
+};
+
 const TimelineEventSchema = z.object({
   time: z.number().min(0),
   fixtureId: z.string().min(1),
@@ -104,8 +122,11 @@ const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('updatePreset'), presetId: z.string().min(1), fixtureIds: z.array(z.string()).optional() }),
 
   // Effects
-  z.object({ type: z.literal('addEffect'), templateId: z.string().min(1), fixtureIds: z.array(z.string()).min(1), rateBpm: z.number().optional(), min: z.number().min(0).max(255).optional(), max: z.number().min(0).max(255).optional(), phaseSpread: z.number().optional() }),
-  z.object({ type: z.literal('updateEffect'), instanceId: z.string().min(1), changes: z.object({ fixtureIds: z.array(z.string()).optional(), active: z.boolean().optional(), rateBpm: z.number().optional(), min: z.number().min(0).max(255).optional(), max: z.number().min(0).max(255).optional(), phaseSpread: z.number().optional() }) }),
+  z.object({ type: z.literal('addEffect'), templateId: z.string().min(1), fixtureIds: z.array(z.string()).min(1), ...EffectOptionsShape }),
+  z.object({ type: z.literal('updateEffect'), instanceId: z.string().min(1), changes: z.object({ fixtureIds: z.array(z.string()).min(1).optional(), active: z.boolean().optional(), ...EffectOptionsShape }) }),
+  z.object({ type: z.literal('tapTempo') }),
+  z.object({ type: z.literal('setTempo'), bpm: z.number().min(TEMPO_MIN).max(TEMPO_MAX) }),
+  z.object({ type: z.literal('adjustTempo'), delta: z.number().min(-TEMPO_MAX).max(TEMPO_MAX) }),
   z.object({ type: z.literal('removeEffect'), instanceId: z.string().min(1) }),
   z.object({ type: z.literal('toggleEffect'), instanceId: z.string().min(1), active: z.boolean() }),
 
@@ -224,6 +245,7 @@ export class WsServer {
     this.midiEngine = midiEngine;
     this.oscServer = oscServer;
     this.showState = initialState;
+    effectsEngine.setPositionSource(() => this.showState.fixturePositions);
     this.auth = auth;
 
     this.wss = new WebSocketServer({
@@ -244,6 +266,7 @@ export class WsServer {
       this.clientRoles.set(ws, role);
       console.log(`[WS] ${role} client connected. Total: ${this.wss.clients.size}`);
       this.sendToClient(ws, this.buildStateMsg());
+      this.sendToClient(ws, this.tempoMsg());
       this.sendToClient(ws, { type: 'undoUpdate', available: this.undoManager.available, label: this.undoManager.peekLabel() });
       ws.on('message', (data) => { this.handleMessage(ws, data.toString()).catch((e) => console.error('[WS] handleMessage error:', e)); });
       ws.on('close', () => {
@@ -484,6 +507,7 @@ export class WsServer {
     return {
       blackout: this.engine.isBlackout(),
       masterDimmer: this.engine.getMasterDimmer(),
+      tempoBpm: this.effectsEngine.getTempo(),
       cuelists: Object.values(cuelists).map((cl) => {
         const pb = playback[cl.id];
         const idx = pb?.activeCueId ? cl.cues.findIndex((c) => c.id === pb.activeCueId) : -1;
@@ -743,7 +767,8 @@ export class WsServer {
 
       // ── Effects ────────────────────────────────────────────────────────────
       case 'addEffect': {
-        const inst = this.effectsEngine.addInstance(msg.templateId, msg.fixtureIds, { rateBpm: msg.rateBpm, min: msg.min, max: msg.max, phaseSpread: msg.phaseSpread });
+        const { type: _type, templateId, fixtureIds, ...options } = msg;
+        const inst = this.effectsEngine.addInstance(templateId, fixtureIds, options);
         if (!inst) { this.sendError(ws, 'NOT_FOUND', 'Effect template not found'); break; }
         this.syncEffectInstances();
         this.persistence.scheduleSave(this.showState);
@@ -774,6 +799,10 @@ export class WsServer {
         this.broadcast({ type: 'effectsUpdate', effectInstances: this.effectsEngine.getInstances() } as EffectsUpdateMsg);
         break;
       }
+
+      case 'tapTempo': this.effectsEngine.tapTempo(); this.publishTempo(); break;
+      case 'setTempo': this.effectsEngine.setTempo(msg.bpm); this.publishTempo(); break;
+      case 'adjustTempo': this.effectsEngine.setTempo(this.effectsEngine.getTempo() + msg.delta); this.publishTempo(); break;
 
       // ── Cuelists ───────────────────────────────────────────────────────────
       case 'addCuelist': this.cuelistEngine.addCuelist(msg.name); this.syncCuelists(); this.persistence.scheduleSave(this.showState); this.broadcastCuelistUpdate(); break;
@@ -1058,6 +1087,7 @@ export class WsServer {
       ...snapshot,
       blackout: this.engine.isBlackout(),
       masterDimmer: this.engine.getMasterDimmer(),
+      tempoBpm: this.effectsEngine.getTempo(), // live control, like master: undo leaves it alone
       effectTemplates: [],
       cuelistPlayback: {},
       timelinePlayback: {},
@@ -1086,6 +1116,7 @@ export class WsServer {
     this.showState = newState;
     this.patch.init(newState);
     this.effectsEngine.init(newState.effectInstances ?? []);
+    this.effectsEngine.setTempo(newState.tempoBpm);
     this.cuelistEngine.init(newState.cuelists ?? {});
     this.timelineEngine.init(newState.timelines ?? {});
     this.midiEngine.setMappings(newState.midiMappings ?? []);
@@ -1109,6 +1140,16 @@ export class WsServer {
 
   private syncEffectInstances(): void {
     this.showState = { ...this.showState, effectInstances: this.effectsEngine.getInstances() };
+  }
+
+  private tempoMsg(): TempoUpdateMsg {
+    return { type: 'tempoUpdate', bpm: this.effectsEngine.getTempo(), beat: this.effectsEngine.getBeat() };
+  }
+
+  private publishTempo(): void {
+    this.showState = { ...this.showState, tempoBpm: this.effectsEngine.getTempo() };
+    this.persistence.scheduleSave(this.showState);
+    this.broadcast(this.tempoMsg());
   }
 
   private syncCuelists(): void {
@@ -1152,6 +1193,7 @@ export class WsServer {
       masterDimmer: this.engine.getMasterDimmer(),
       effectTemplates: this.effectsEngine.getTemplates(),
       effectInstances: this.effectsEngine.getInstances(),
+      tempoBpm: this.effectsEngine.getTempo(),
       cuelists: this.cuelistEngine.getCuelists(),
       cuelistPlayback: this.cuelistEngine.getPlayback(),
       timelines: this.timelineEngine.getTimelines(),

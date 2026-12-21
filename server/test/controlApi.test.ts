@@ -124,4 +124,18 @@ describe('control API', () => {
     expect((await api('POST', '/api/control', { type: 'setMasterDimmer', value: 999 })).status).toBe(400);
     expect((await api('POST', '/api/control', '{not json')).status).toBe(400);
   });
+
+  it('sets, nudges and taps the tempo, and tells connected clients', async () => {
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/ws?token=${API_KEY}`);
+    const bpms: number[] = [];
+    ws.on('message', (d) => { const m = JSON.parse(d.toString()); if (m.type === 'tempoUpdate') bpms.push(m.bpm); });
+    await new Promise((r) => ws.on('open', r));
+    const set = await api('POST', '/api/control', [{ type: 'setTempo', bpm: 128 }, { type: 'adjustTempo', delta: -3 }]);
+    expect(set.json.status.tempoBpm).toBe(125);
+    expect((await api('POST', '/api/control', { type: 'tapTempo' })).json.status.tempoBpm).toBe(125); // one tap: beat only
+    expect((await api('POST', '/api/control', { type: 'setTempo', bpm: 5 })).status).toBe(400);
+    await new Promise((r) => setTimeout(r, 50));
+    ws.close();
+    expect(bpms.slice(-3)).toEqual([128, 125, 125]);
+  });
 });
