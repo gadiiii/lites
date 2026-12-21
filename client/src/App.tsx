@@ -1,14 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { useWebSocket } from './ws/useWebSocket.js';
 import TopBar from './components/TopBar.js';
 import NavTabs, { type View } from './components/NavTabs.js';
 import StageView from './components/StageView.js';
 import FixtureList from './components/FixtureList.js';
 import BottomPanel from './components/BottomPanel.js';
-import PresetsPage from './components/PresetsPage.js';
-import ShowPage from './components/ShowPage.js';
-import SettingsPage from './components/SettingsPage.js';
-import SimplePageAdmin from './components/SimplePageAdmin.js';
+// Secondary views load on first visit — the live view (stage + controls)
+// is all that's needed to start running a show.
+const PresetsPage = lazy(() => import('./components/PresetsPage.js'));
+const ShowPage = lazy(() => import('./components/ShowPage.js'));
+const SettingsPage = lazy(() => import('./components/SettingsPage.js'));
+const SimplePageAdmin = lazy(() => import('./components/SimplePageAdmin.js'));
 import LoginPage from './components/LoginPage.js';
 import ToastHost from './components/ToastHost.js';
 import { useKeyboardShortcuts } from './ws/useKeyboardShortcuts.js';
@@ -87,29 +89,31 @@ export default function App() {
         </>
       )}
 
-      {activeView === 'presets' && (
-        <div style={{ flex: 1, overflow: 'hidden' }}>
-          <PresetsPage ws={ws} />
-        </div>
-      )}
+      <Suspense fallback={<div style={{ flex: 1 }} />}>
+        {activeView === 'presets' && (
+          <div style={{ flex: 1, overflow: 'hidden' }}>
+            <PresetsPage ws={ws} />
+          </div>
+        )}
 
-      {activeView === 'show' && (
-        <div style={{ flex: 1, overflow: 'hidden' }}>
-          <ShowPage ws={ws} />
-        </div>
-      )}
+        {activeView === 'show' && (
+          <div style={{ flex: 1, overflow: 'hidden' }}>
+            <ShowPage ws={ws} />
+          </div>
+        )}
 
-      {activeView === 'settings' && (
-        <div style={{ flex: 1, overflow: 'hidden' }}>
-          <SettingsPage ws={ws} />
-        </div>
-      )}
+        {activeView === 'settings' && (
+          <div style={{ flex: 1, overflow: 'hidden' }}>
+            <SettingsPage ws={ws} />
+          </div>
+        )}
 
-      {activeView === 'performer' && (
-        <div style={{ flex: 1, overflow: 'hidden' }}>
-          <SimplePageAdmin ws={ws} />
-        </div>
-      )}
+        {activeView === 'performer' && (
+          <div style={{ flex: 1, overflow: 'hidden' }}>
+            <SimplePageAdmin ws={ws} />
+          </div>
+        )}
+      </Suspense>
 
       <ToastHost />
     </div>

@@ -8,7 +8,7 @@ import { T } from '../theme.js';
 import { Label } from '../ui.js';
 import { useShowStore } from '../store/useShowStore.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 
 interface Props {
   ws: ReturnType<typeof useWebSocket>;
@@ -16,7 +16,6 @@ interface Props {
 
 export default function FixtureList({ ws: _ws }: Props) {
   const fixtures = useShowStore((s) => s.fixtures);
-  const fixtureParams = useShowStore((s) => s.fixtureParams);
   const profiles = useShowStore((s) => s.profiles);
   const groups = useShowStore((s) => s.groups);
   const selectedIds = useShowStore((s) => s.selectedFixtureIds);
@@ -25,6 +24,16 @@ export default function FixtureList({ ws: _ws }: Props) {
   const toggleSelected = useShowStore((s) => s.toggleFixtureSelection);
   const selectGroup = useShowStore((s) => s.selectGroup);
   const blackout = useShowStore((s) => s.blackout);
+
+  // Stable across renders so memoised rows don't re-render on selection churn
+  const handleSelect = useCallback((id: string, e: React.MouseEvent) => {
+    if (e.shiftKey) {
+      toggleSelected(id);
+    } else {
+      const sel = useShowStore.getState().selectedFixtureIds;
+      setSelected(sel.length === 1 && sel[0] === id ? null : id);
+    }
+  }, [toggleSelected, setSelected]);
 
   const sortedGroups = useMemo(() => Object.values(groups).sort((a, b) => a.name.localeCompare(b.name)), [groups]);
 
@@ -100,15 +109,8 @@ export default function FixtureList({ ws: _ws }: Props) {
             selected={selectedIds.includes(id)}
             blackout={blackout}
             fixture={fixtures[id]}
-            params={fixtureParams[id]}
             profile={profiles[fixtures[id]?.profileId]}
-            onSelect={(e) => {
-              if (e.shiftKey) {
-                toggleSelected(id);
-              } else {
-                setSelected(selectedIds.length === 1 && selectedIds[0] === id ? null : id);
-              }
-            }}
+            onSelect={handleSelect}
           />
         ))}
       </div>
@@ -123,13 +125,19 @@ interface RowProps {
   selected: boolean;
   blackout: boolean;
   fixture: import('../types.js').FixtureDef;
-  params: import('../types.js').FixtureParams | undefined;
   profile: import('../types.js').Profile | undefined;
-  onSelect: (e: React.MouseEvent) => void;
+  onSelect: (id: string, e: React.MouseEvent) => void;
 }
 
-function FixtureRow({ fixtureId, selected, blackout, fixture, params, profile, onSelect }: RowProps) {
-  const p = params ?? { dimmer: 0, red: 0, green: 0, blue: 0 };
+/**
+ * Each row subscribes to its own fixture's params, so a live update for one
+ * fixture (effects/fades stream at ~10Hz) re-renders one row, not the list.
+ */
+const FixtureRow = React.memo(function FixtureRow({ fixtureId, selected, blackout, fixture, profile, onSelect }: RowProps) {
+  const params = useShowStore((s) => s.fixtureParams[fixtureId]);
+  const raw = params ?? { dimmer: 0, red: 0, green: 0, blue: 0 };
+  // Fixtures without a dimmer channel (plain RGB) are at full intensity
+  const p = { ...raw, dimmer: profile && profile.params['dimmer'] === undefined ? 255 : (raw.dimmer ?? 0) };
   const dimmerPct = Math.round((p.dimmer / 255) * 100);
   const chEnd = fixture.address + (profile?.channelCount ?? 1) - 1;
 
@@ -140,7 +148,7 @@ function FixtureRow({ fixtureId, selected, blackout, fixture, params, profile, o
 
   return (
     <div
-      onClick={(e) => onSelect(e)}
+      onClick={(e) => onSelect(fixtureId, e)}
       draggable
       onDragStart={(e) => {
         e.dataTransfer.setData('lites/fixture-id', fixtureId);
@@ -215,4 +223,4 @@ function FixtureRow({ fixtureId, selected, blackout, fixture, params, profile, o
       </div>
     </div>
   );
-}
+});

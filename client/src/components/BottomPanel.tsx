@@ -5,7 +5,7 @@
  * Three sections: Dimmer | Channel faders (R/G/B/…) | Fixture Info
  */
 
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { T } from '../theme.js';
 import { Badge, Label, Divider } from '../ui.js';
 import { useShowStore } from '../store/useShowStore.js';
@@ -117,7 +117,7 @@ export default function BottomPanel({ ws }: Props) {
       if (selectedIds.length === 0) return;
       for (const id of selectedIds) {
         optimistic(id, partial);
-        ws.send({ type: 'setFixture', fixtureId: id, params: partial });
+        ws.setParams(id, partial);
       }
     },
     [selectedIds, optimistic, ws]
@@ -143,22 +143,9 @@ export default function BottomPanel({ ws }: Props) {
     : [['red', 1], ['green', 2], ['blue', 3]] as [string, number][])
     .filter(([name]) => !(hasPanTilt && (name === 'pan' || name === 'tilt')));
 
-  // rAF-gated pan/tilt sender — one setFixture per selected fixture per frame.
-  // (ws.throttledSend has a single pending slot, so a multi-select loop
-  // through it would drop all but the last fixture.)
-  const xyPending = useRef<{ pan: number; tilt: number } | null>(null);
-  const xyRafQueued = useRef(false);
+  // ws.setParams already coalesces to one batched message per frame
   const sendPanTilt = useCallback((pan: number, tilt: number) => {
-    xyPending.current = { pan, tilt };
-    if (xyRafQueued.current) return;
-    xyRafQueued.current = true;
-    requestAnimationFrame(() => {
-      xyRafQueued.current = false;
-      if (xyPending.current) {
-        sendParams({ pan: xyPending.current.pan, tilt: xyPending.current.tilt });
-        xyPending.current = null;
-      }
-    });
+    sendParams({ pan, tilt });
   }, [sendParams]);
 
   // Whether the profile has all three RGB channels (needed for the wheel toggle)
