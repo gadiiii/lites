@@ -4,11 +4,12 @@
  * Manages timeline playback. Timelines are time-coded sequences of fixture
  * parameter events that play back at a configurable speed.
  *
- * Integrates with the DmxEngine tick loop via registerTickProcessor(), the
- * same pattern used by EffectsEngine and CuelistEngine.
+ * Runs as a DmxEngine overlay processor (like EffectsEngine): its output is
+ * composed on top of the base look each frame and never written into base
+ * fixture params.
  *
- * Event interpolation: linear ramp from the previous event value (or current
- * universe value) up to the event's target value over the event's `fadeIn` ms.
+ * Event interpolation: linear ramp from the param's previous event value (or
+ * its base value) up to the event's target value over the event's `fadeIn` ms.
  */
 
 import { randomUUID } from 'crypto';
@@ -39,54 +40,71 @@ export class TimelineEngine {
     this.timelines.clear();
     this.playback.clear();
     for (const tl of Object.values(timelines)) {
+      tl.events.sort((a, b) => a.time - b.time);
       this.timelines.set(tl.id, tl);
       this.playback.set(tl.id, { playing: false, startRealMs: 0, startPosMs: 0 });
     }
   }
 
-  /** Called every DMX tick */
+  /**
+   * Overlay processor, called every DMX frame. A timeline drives output while
+   * it is playing and also while paused mid-way or parked at its end (it
+   * holds its look, like a paused playback on a console). Rewinding a stopped
+   * timeline to 0 releases it and fixtures fall back to their base values.
+   */
   tick(nowMs: number): void {
     let anyUpdate = false;
 
     for (const [id, pb] of this.playback.entries()) {
-      if (!pb.playing) continue;
-
       const tl = this.timelines.get(id);
       if (!tl) continue;
 
-      const elapsed = nowMs - pb.startRealMs;
-      let pos = pb.startPosMs + elapsed;
-
-      // Handle loop / end
-      if (pos > tl.duration) {
-        if (tl.loop) {
-          pb.startPosMs = 0;
-          pb.startRealMs = nowMs;
-          pos = 0;
-        } else {
-          pb.playing = false;
-          pb.startPosMs = tl.duration; // park the playhead at the end
-          anyUpdate = true;
-          continue;
+      let pos: number;
+      if (pb.playing) {
+        pos = pb.startPosMs + (nowMs - pb.startRealMs);
+        if (pos > tl.duration) {
+          if (tl.loop && tl.duration > 0) {
+            pos = pos % tl.duration;
+            pb.startPosMs = pos;
+            pb.startRealMs = nowMs;
+          } else {
+            pb.playing = false;
+            pb.startPosMs = tl.duration; // park the playhead at the end
+            pos = tl.duration;
+            anyUpdate = true;
+          }
         }
+      } else {
+        if (pb.startPosMs <= 0) continue; // rewound + stopped → released
+        pos = pb.startPosMs;
       }
 
-      // Apply events that are active at this position
-      for (const event of tl.events) {
-        const eventEnd = event.time + event.fadeIn;
-        if (pos < event.time || pos > eventEnd) continue;
-
-        const t = event.fadeIn > 0 ? (pos - event.time) / event.fadeIn : 1;
-        // We don't have the "from" value easily, so just write the interpolated value
-        // toward the target. For events where fadeIn = 0, just snap to value.
-        const currentParams = this.patch.getFixtureParams()[event.fixtureId];
-        const fromVal = currentParams?.[event.param] ?? 0;
-        const interpolated = fromVal + (event.value - fromVal) * Math.min(1, t);
-        this.patch.writeRawParam(event.fixtureId, event.param, interpolated);
-      }
+      this.renderAt(tl, pos);
     }
 
     if (anyUpdate) this.broadcastUpdate();
+  }
+
+  /**
+   * Write every fixture param the timeline has touched by `pos`. Each param
+   * holds the value of its most recent event, ramping over that event's
+   * fadeIn from the param's previous event value (or its base value if this
+   * is the first event for that param).
+   */
+  private renderAt(tl: Timeline, pos: number): void {
+    const held = new Map<string, { prev: number | undefined; ev: TimelineEvent }>();
+    for (const ev of tl.events) {
+      if (ev.time > pos) break; // events are kept sorted by time
+      const key = ev.fixtureId + '\u0000' + ev.param;
+      held.set(key, { prev: held.get(key)?.ev.value, ev });
+    }
+    if (held.size === 0) return;
+    const base = this.patch.getFixtureParams();
+    for (const { prev, ev } of held.values()) {
+      const from = prev ?? base[ev.fixtureId]?.[ev.param] ?? 0;
+      const t = ev.fadeIn > 0 ? Math.min(1, (pos - ev.time) / ev.fadeIn) : 1;
+      this.patch.writeRawParam(ev.fixtureId, ev.param, from + (ev.value - from) * t);
+    }
   }
 
   // ── Transport ──────────────────────────────────────────────────────────────

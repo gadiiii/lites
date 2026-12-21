@@ -35,6 +35,7 @@ import { EffectsEngine } from './effectsEngine.js';
 import { FadeEngine } from './fadeEngine.js';
 import { CuelistEngine } from './cuelistEngine.js';
 import { TimelineEngine } from './timelineEngine.js';
+import { registerLayers } from './layers.js';
 import { MidiEngine } from './midi.js';
 import { OscServer } from './osc.js';
 import { WsServer } from './websocket.js';
@@ -176,14 +177,11 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
   engine.setMasterDimmer(showState.masterDimmer ?? 255);
 
   // ── 5b. Init fade engine (preset/scene crossfades) ───────────────────────────
-  // Registered before effects so active effects overlay on top of fades.
   const fadeEngine = new FadeEngine(patch);
-  engine.registerTickProcessor((now) => fadeEngine.tick(now));
 
   // ── 6. Init effects engine ───────────────────────────────────────────────────
   const effectsEngine = new EffectsEngine(patch);
   effectsEngine.init(showState.effectInstances ?? []);
-  engine.registerTickProcessor((now) => effectsEngine.tick(now));
 
   // Need forward reference for wsServer used in engine callbacks
   let wsServer: WsServer;
@@ -193,14 +191,15 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
     wsServer?.broadcastCuelistUpdate();
   });
   cuelistEngine.init(showState.cuelists ?? {});
-  engine.registerTickProcessor((now) => cuelistEngine.tick(now));
 
   // ── 8. Init timeline engine ───────────────────────────────────────────────────
   const timelineEngine = new TimelineEngine(patch, (_timelines, _playback) => {
     wsServer?.broadcastTimelinesUpdate();
   });
   timelineEngine.init(showState.timelines ?? {});
-  engine.registerTickProcessor((now) => timelineEngine.tick(now));
+
+  // Frame composition order: base (fades, cuelists) → overlays (effects, timelines)
+  registerLayers(engine, patch, { fade: fadeEngine, cuelist: cuelistEngine, effects: effectsEngine, timeline: timelineEngine });
 
   // ── 9. Init MIDI engine ───────────────────────────────────────────────────────
   const midiEngine = new MidiEngine(

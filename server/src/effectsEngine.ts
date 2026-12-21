@@ -5,9 +5,10 @@
  * The tick() method is registered as a DmxEngine tick processor and runs
  * before every DMX frame is output.
  *
- * Effects write directly to the universe buffer via patch.writeRawParam(),
- * overlaying on top of the base fixtureParams. When an effect is deactivated,
- * the base params are restored.
+ * Runs as a DmxEngine overlay processor: values are written with
+ * patch.writeRawParam() into the frame being composed, on top of the base
+ * look. Nothing persists past the frame, so deactivating or removing an
+ * effect simply stops writing — Patch reports the base value back to clients.
  */
 
 import { randomUUID } from 'crypto';
@@ -227,41 +228,15 @@ export class EffectsEngine {
   }
 
   removeInstance(instanceId: string): boolean {
-    const inst = this.instances.get(instanceId);
-    if (!inst) return false;
-
-    // Restore base params for all affected fixtures
-    const tmpl = this.templateMap.get(inst.templateId);
-    if (tmpl) {
-      for (const fixtureId of inst.fixtureIds) {
-        this.patch.restoreBaseParam(fixtureId, tmpl.param);
-      }
-    }
-
-    this.instances.delete(instanceId);
-    return true;
+    return this.instances.delete(instanceId);
   }
 
   toggleInstance(instanceId: string, active: boolean): EffectInstance | null {
     const inst = this.instances.get(instanceId);
     if (!inst) return null;
 
-    if (!active) {
-      // Restore base params when deactivating
-      const tmpl = this.templateMap.get(inst.templateId);
-      if (tmpl) {
-        for (const fixtureId of inst.fixtureIds) {
-          this.patch.restoreBaseParam(fixtureId, tmpl.param);
-        }
-      }
-    } else {
-      // Reset startTime so phase starts fresh
-      const updated = { ...inst, active: true, startTime: Date.now() };
-      this.instances.set(instanceId, updated);
-      return updated;
-    }
-
-    const updated = { ...inst, active };
+    // Reset startTime on activation so the phase starts fresh
+    const updated = active ? { ...inst, active, startTime: Date.now() } : { ...inst, active };
     this.instances.set(instanceId, updated);
     return updated;
   }
