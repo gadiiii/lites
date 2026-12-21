@@ -66,10 +66,17 @@ const DEFAULT_SHOW: ShowState = {
   stageBackground: null,
 };
 
+const DEBOUNCE_MS = 500;
+const MAX_WAIT_MS = 5000;
+
 export class Persistence {
   private filePath: string;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingState: ShowState | null = null;
+  /** When the oldest unsaved change was scheduled (0 = nothing pending). */
+  private pendingSince = 0;
+  /** Serialises writes so two flushes can't race on the same .tmp file. */
+  private writeChain: Promise<void> = Promise.resolve();
 
   constructor(filePath: string) {
     this.filePath = filePath;
@@ -116,22 +123,38 @@ export class Persistence {
     }
   }
 
-  /** Schedule a debounced save. Rapid calls coalesce into a single write. */
+  /**
+   * Schedule a debounced save. Rapid calls coalesce into a single write, but
+   * a save is never postponed more than MAX_WAIT_MS — a continuously running
+   * source (long cue chain, a MIDI fader being ridden) can't starve it.
+   */
   scheduleSave(state: ShowState): void {
     this.pendingState = state;
+    const now = Date.now();
+    if (this.pendingSince === 0) this.pendingSince = now;
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
+    const wait = Math.max(0, Math.min(DEBOUNCE_MS, this.pendingSince + MAX_WAIT_MS - now));
     this.debounceTimer = setTimeout(() => {
+      this.debounceTimer = null;
+      this.pendingSince = 0;
       this.flush().catch((e) =>
         console.error('[Persistence] Save failed:', (e as Error).message)
       );
-    }, 500);
+    }, wait);
   }
 
-  /** Force an immediate write (call on clean shutdown). */
-  async flush(): Promise<void> {
+  /** Force an immediate write (call on clean shutdown). Writes never overlap. */
+  flush(): Promise<void> {
+    const run = this.writeChain.then(() => this.writeNow());
+    this.writeChain = run.catch(() => {});
+    return run;
+  }
+
+  private async writeNow(): Promise<void> {
     if (!this.pendingState) return;
     const state = this.pendingState;
     this.pendingState = null;
+    this.pendingSince = 0;
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;

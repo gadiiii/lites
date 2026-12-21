@@ -71,6 +71,7 @@ const TimelineEventSchema = z.object({
 const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('getState') }),
   z.object({ type: z.literal('setFixture'), fixtureId: z.string().min(1), params: FixtureParamsPartialSchema }),
+  z.object({ type: z.literal('setFixtures'), fixtures: z.record(FixtureParamsPartialSchema) }),
   z.object({ type: z.literal('moveFixture'), fixtureId: z.string().min(1), x: z.number(), y: z.number() }),
   z.object({ type: z.literal('setBlackout'), active: z.boolean() }),
   z.object({ type: z.literal('setMasterDimmer'), value: z.number().min(0).max(255) }),
@@ -162,6 +163,9 @@ const ClientMessageSchema = z.discriminatedUnion('type', [
 
 // ── WebSocket server ──────────────────────────────────────────────────────────
 
+/** A client with more than this queued is considered lagging (see broadcastVolatile). */
+const BACKPRESSURE_BYTES = 256 * 1024;
+
 const SIMPLE_ALLOWED: Set<string> = new Set([
   'getState', 'setBlackout', 'recallPreset', 'cuelistGo', 'flash', 'applyScene',
 ]);
@@ -182,6 +186,8 @@ export class WsServer {
   private showState: ShowState;
   private clientRoles = new WeakMap<WebSocket, 'admin' | 'simple'>();
   private flashSnapshot: Record<string, number> = {};
+  /** Clients skipped by broadcastVolatile because their send buffer was full. */
+  private laggingClients = new Set<WebSocket>();
   private undoManager = new UndoManager();
   /** ~10Hz broadcast of params written by effects/fades/timelines/MIDI/OSC */
   private liveFlushTimer: ReturnType<typeof setInterval> | null = null;
@@ -232,7 +238,10 @@ export class WsServer {
       this.sendToClient(ws, this.buildStateMsg());
       this.sendToClient(ws, { type: 'undoUpdate', available: this.undoManager.available, label: this.undoManager.peekLabel() });
       ws.on('message', (data) => { this.handleMessage(ws, data.toString()).catch((e) => console.error('[WS] handleMessage error:', e)); });
-      ws.on('close', () => console.log(`[WS] Client disconnected. Total: ${this.wss.clients.size}`));
+      ws.on('close', () => {
+        this.laggingClients.delete(ws);
+        console.log(`[WS] Client disconnected. Total: ${this.wss.clients.size}`);
+      });
       ws.on('error', (err) => console.error('[WS] Client error:', err.message));
     });
 
@@ -247,14 +256,56 @@ export class WsServer {
    * dirty set even with no clients connected to keep it from growing.
    */
   private flushLiveValues(): void {
+    // Cue fades, preset fades, MIDI and OSC change base params outside any
+    // WS handler — persist them too, or a restart would lose the look.
+    if (this.patch.takeBaseChanged()) {
+      this.syncStateFromPatch();
+      this.persistence.scheduleSave(this.showState);
+    }
+
     const dirty = this.patch.takeDirtyLive();
-    if (!dirty || this.wss.clients.size === 0) return;
-    this.broadcast({
+    if (this.wss.clients.size === 0) return;
+    this.resyncLaggingClients();
+    if (!dirty) return;
+    this.broadcastVolatile({
       type: 'dmxUpdate',
       fixtures: dirty,
       blackout: this.engine.isBlackout(),
       masterDimmer: this.engine.getMasterDimmer(),
     } as DmxUpdateMsg);
+  }
+
+  /**
+   * Send a high-rate, superseded-by-the-next-one message (live values). A
+   * client whose socket is backed up (slow phone, bad Wi-Fi) is skipped
+   * instead of queueing an ever-growing backlog on the server; it's marked
+   * stale and gets one full param snapshot once it drains.
+   */
+  private broadcastVolatile(msg: ServerMessage, exclude?: WebSocket): void {
+    const json = JSON.stringify(msg);
+    for (const client of this.wss.clients) {
+      if (client === exclude || client.readyState !== WebSocket.OPEN) continue;
+      if (client.bufferedAmount > BACKPRESSURE_BYTES) {
+        this.laggingClients.add(client);
+        continue;
+      }
+      client.send(json);
+    }
+  }
+
+  private resyncLaggingClients(): void {
+    if (this.laggingClients.size === 0) return;
+    for (const client of this.laggingClients) {
+      if (client.readyState !== WebSocket.OPEN) { this.laggingClients.delete(client); continue; }
+      if (client.bufferedAmount > BACKPRESSURE_BYTES) continue;
+      this.laggingClients.delete(client);
+      this.sendToClient(client, {
+        type: 'dmxUpdate',
+        fixtures: this.patch.getFixtureParams(),
+        blackout: this.engine.isBlackout(),
+        masterDimmer: this.engine.getMasterDimmer(),
+      } as DmxUpdateMsg);
+    }
   }
 
   close(timeoutMs = 1000): Promise<void> {
@@ -389,7 +440,10 @@ export class WsServer {
         this.sendToClient(ws, this.buildStateMsg());
         break;
       case 'setFixture':
-        this.handleSetFixture(msg.fixtureId, msg.params as Partial<FixtureParams>);
+        this.handleSetFixtures(ws, { [msg.fixtureId]: msg.params as Partial<FixtureParams> });
+        break;
+      case 'setFixtures':
+        this.handleSetFixtures(ws, msg.fixtures as Record<string, Partial<FixtureParams>>);
         break;
       case 'moveFixture':
         this.handleMoveFixture(msg.fixtureId, msg.x, msg.y);
@@ -808,12 +862,25 @@ export class WsServer {
     }
   }
 
-  private handleSetFixture(fixtureId: string, params: Partial<FixtureParams>): void {
-    const merged = this.patch.applyFixtureParams(fixtureId, params);
-    if (!merged) { console.warn(`[WS] setFixture: unknown fixture "${fixtureId}"`); return; }
-    this.showState = { ...this.showState, fixtureParams: { ...this.showState.fixtureParams, [fixtureId]: merged } };
+  /**
+   * Direct edits from a client. The sender already applied them optimistically,
+   * so it's excluded from the broadcast (a late echo would make its slider
+   * jump back), and they're kept out of the live flush for the same reason.
+   * Only the changed params go over the wire, not the fixture's full state.
+   */
+  private handleSetFixtures(sender: WebSocket, updates: Record<string, Partial<FixtureParams>>): void {
+    const changed: Record<string, Partial<FixtureParams>> = {};
+    for (const [fixtureId, params] of Object.entries(updates)) {
+      if (!this.patch.applyFixtureParams(fixtureId, params, { live: false })) {
+        console.warn(`[WS] setFixture: unknown fixture "${fixtureId}"`);
+        continue;
+      }
+      changed[fixtureId] = params;
+    }
+    if (Object.keys(changed).length === 0) return;
+    this.syncStateFromPatch();
     this.persistence.scheduleSave(this.showState);
-    this.broadcast({ type: 'dmxUpdate', fixtures: { [fixtureId]: merged }, blackout: this.engine.isBlackout(), masterDimmer: this.engine.getMasterDimmer() } as DmxUpdateMsg);
+    this.broadcastVolatile({ type: 'dmxUpdate', fixtures: changed, blackout: this.engine.isBlackout(), masterDimmer: this.engine.getMasterDimmer() } as DmxUpdateMsg, sender);
   }
 
   private handleMoveFixture(fixtureId: string, x: number, y: number): void {

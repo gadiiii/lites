@@ -259,6 +259,15 @@ export interface SetFixtureMsg {
   params: Partial<FixtureParams>;
 }
 
+/**
+ * Batched param update for several fixtures at once — what the UI sends while
+ * dragging a control with a multi-selection. One message, one broadcast.
+ */
+export interface SetFixturesMsg {
+  type: 'setFixtures';
+  fixtures: Record<string, Partial<FixtureParams>>;
+}
+
 export interface MoveFixtureMsg {
   type: 'moveFixture';
   fixtureId: string;
@@ -628,6 +637,7 @@ export interface SetStageBackgroundMsg {
 export type ClientMessage =
   | GetStateMsg
   | SetFixtureMsg
+  | SetFixturesMsg
   | MoveFixtureMsg
   | SetBlackoutMsg
   | SetMasterDimmerMsg

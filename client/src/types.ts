@@ -30,6 +30,7 @@ export type {
   ClientMessage,
   ServerMessage,
   SetFixtureMsg,
+  SetFixturesMsg,
   MoveFixtureMsg,
   SetBlackoutMsg,
   DmxUpdateMsg,
