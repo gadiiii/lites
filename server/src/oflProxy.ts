@@ -18,6 +18,7 @@
 import fs from 'fs';
 import path from 'path';
 import { Profile } from '@lites/shared';
+import { fineAliases, openShutter, panTiltFine, repairEntry } from './oflChannels.js';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -57,6 +58,7 @@ interface StarterEntry {
   manufacturer: string;
   channelCount: number;
   params: Record<string, number>;
+  defaults?: Record<string, number>;
 }
 
 let _starter: StarterEntry[] | null = null;
@@ -65,6 +67,7 @@ function getStarter(): StarterEntry[] {
   if (_starter) return _starter;
   try {
     _starter = JSON.parse(fs.readFileSync(STARTER_PATH, 'utf8')) as StarterEntry[];
+    _starter = _starter.map(repairEntry);
   } catch {
     _starter = [];
   }
@@ -298,7 +301,7 @@ export async function fetchFixture(key: string): Promise<OflProfile | null> {
     const mode = parts[2];
     const entry = getStarter().find(e => e.key === baseKey && e.mode === mode);
     if (entry) {
-      return { id: '', oflKey: key, name: entry.name, channelCount: entry.channelCount, params: entry.params };
+      return { id: '', oflKey: key, name: entry.name, channelCount: entry.channelCount, params: entry.params, defaults: entry.defaults };
     }
     // If not in starter, strip mode and fall through to API
   }
@@ -323,7 +326,7 @@ export async function fetchFixture(key: string): Promise<OflProfile | null> {
   // Last resort: match by base key in starter (first mode)
   const fallback = getStarter().find(e => e.key === baseKey);
   if (fallback) {
-    return { id: '', oflKey: key, name: fallback.name, channelCount: fallback.channelCount, params: fallback.params };
+    return { id: '', oflKey: key, name: fallback.name, channelCount: fallback.channelCount, params: fallback.params, defaults: fallback.defaults };
   }
 
   return null;
@@ -336,13 +339,24 @@ function oflFullToProfile(key: string, data: OflApiFull): OflProfile | null {
   const paramCounts: Record<string, number> = {};
   const params: Record<string, number> = {};
 
-  mode.channels.forEach((channelKey, offset) => {
+  const channels = mode.channels as Array<string | null>;
+  const available = (data.availableChannels ?? {}) as Parameters<typeof fineAliases>[0];
+  const fine = fineAliases(available);
+  const named = new Map<string, string>();
+  const defaults: Record<string, number> = {};
+
+  channels.forEach((channelKey, offset) => {
+    if (!channelKey || fine.has(channelKey)) return;
     const ch = data.availableChannels?.[channelKey] ?? {};
     let param = oflTypeToParam(ch as OflApiChannel, channelKey);
     paramCounts[param] = (paramCounts[param] ?? 0) + 1;
     if (paramCounts[param] > 1) param = `${param}${paramCounts[param]}`;
     params[param] = offset;
+    named.set(channelKey, param);
+    const open = param === 'strobe' ? openShutter(available[channelKey] ?? {}) : undefined;
+    if (open !== undefined) defaults[param] = open;
   });
+  Object.assign(params, panTiltFine(channels, available, named));
 
-  return { id: '', oflKey: key, name: data.name, channelCount: mode.channels.length, params };
+  return { id: '', oflKey: key, name: data.name, channelCount: channels.length, params, defaults };
 }

@@ -7,6 +7,8 @@ export type {
   Group,
   ShowState,
   Preset,
+  Position,
+  Mounting,
   EffectTemplate,
   EffectInstance,
   Waveform,

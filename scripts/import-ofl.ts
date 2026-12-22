@@ -22,6 +22,7 @@ import { execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { fineAliases, openShutter, panTiltFine } from '../server/src/oflChannels.js';
 
 // ── OFL capability type → lites param name ────────────────────────────────────
 
@@ -83,6 +84,8 @@ const COLOR_MAP: Record<string, string> = {
 interface OflCap {
   type: string;
   color?: string;
+  shutterEffect?: string;
+  dmxRange?: [number, number];
 }
 
 interface OflChannel {
@@ -115,6 +118,8 @@ export interface StarterEntry {
   manufacturer: string;
   channelCount: number;
   params: Record<string, number>;
+  /** Starting values other than 0, e.g. an open shutter */
+  defaults?: Record<string, number>;
 }
 
 // ── Channel → param name ──────────────────────────────────────────────────────
@@ -271,10 +276,7 @@ async function main() {
       const availableChannels: Record<string, OflChannel> = data.availableChannels ?? {};
 
       // Build set of fine-channel aliases to skip them
-      const fineAliases = new Set<string>();
-      for (const ch of Object.values(availableChannels)) {
-        for (const alias of ch.fineChannelAliases ?? []) fineAliases.add(alias);
-      }
+      const fine = fineAliases(availableChannels);
 
       for (const mode of data.modes) {
         const modeShort = mode.shortName ?? mode.name;
@@ -282,7 +284,8 @@ async function main() {
 
         const params: Record<string, number> = {};
         const paramCounts: Record<string, number> = {};
-        let realChannels = 0;
+        const defaults: Record<string, number> = {};
+        const named = new Map<string, string>();
 
         channels.forEach((ch, offset) => {
           if (ch === null || ch === undefined) return; // fine-byte placeholder
@@ -292,7 +295,7 @@ async function main() {
           if (!resolvedKey) return;
 
           // Skip if this is a fine-channel alias (16-bit low byte)
-          if (fineAliases.has(resolvedKey)) return;
+          if (fine.has(resolvedKey)) return;
 
           const channelDef = availableChannels[resolvedKey] ?? {};
           let param = channelToParam(channelDef, resolvedKey);
@@ -302,8 +305,11 @@ async function main() {
           if (paramCounts[param] > 1) param = `${param}${paramCounts[param]}`;
 
           params[param] = offset;
-          realChannels++;
+          named.set(resolvedKey, param);
+          const open = param === 'strobe' ? openShutter(channelDef) : undefined;
+          if (open !== undefined) defaults[param] = open;
         });
+        Object.assign(params, panTiltFine(channels, availableChannels, named));
 
         if (Object.keys(params).length === 0) continue;
 
@@ -312,8 +318,9 @@ async function main() {
           mode: modeShort,
           name: `${data.name} (${modeShort})`,
           manufacturer: mfrName,
-          channelCount: realChannels,
+          channelCount: channels.length, // unnamed channels still take up addresses
           params,
+          ...(Object.keys(defaults).length > 0 && { defaults }),
         });
         modeCount++;
       }

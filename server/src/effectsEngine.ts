@@ -13,7 +13,7 @@
 
 import { randomUUID } from 'crypto';
 import {
-  EffectInstance, EffectOptions, EffectTemplate, FixturePosition, MoveShape, SpreadMode,
+  CENTER, EffectInstance, EffectOptions, EffectTemplate, FixturePosition, MoveShape, SpreadMode,
   TEMPO_MAX, TEMPO_MIN, Waveform,
 } from '@lites/shared';
 import { Patch } from './patch.js';
@@ -390,7 +390,7 @@ export class EffectsEngine {
             const aim = this.patch.getFixtureParams()[id];
             // Near the end of travel, shift the centre so the shape isn't cut off
             const at = (aimed: number | undefined, o: number) =>
-              Math.round(clamp(aimed ?? 128, amp, 255 - amp) + o * amp);
+              clamp(aimed ?? CENTER, amp, 255 - amp) + o * amp;
             if (tmpl.shape !== 'tilt') this.patch.writeRawParam(id, 'pan', at(aim?.['pan'], off.pan));
             if (tmpl.shape !== 'pan') this.patch.writeRawParam(id, 'tilt', at(aim?.['tilt'], off.tilt));
             break;

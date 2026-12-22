@@ -63,6 +63,7 @@ export function useWebSocket() {
     applyDmxUpdate,
     applyPatchUpdate,
     applyPresetsUpdate,
+    applyPositionsUpdate,
     applyEffectsUpdate,
     applyTempoUpdate,
     applyCuelistsUpdate,
@@ -100,6 +101,9 @@ export function useWebSocket() {
         break;
       case 'presetsUpdate':
         applyPresetsUpdate(msg.presets);
+        break;
+      case 'positionsUpdate':
+        applyPositionsUpdate(msg.positions);
         break;
       case 'effectsUpdate':
         applyEffectsUpdate(msg.effectInstances);
@@ -155,6 +159,7 @@ export function useWebSocket() {
     applyDmxUpdate,
     applyPatchUpdate,
     applyPresetsUpdate,
+    applyPositionsUpdate,
     applyEffectsUpdate,
     applyTempoUpdate,
     applyCuelistsUpdate,

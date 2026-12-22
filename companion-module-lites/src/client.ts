@@ -141,6 +141,7 @@ export class LitesClient {
 					tempoBpm: p.tempoBpm ?? 120,
 					groups: p.groups ?? {},
 					presets: p.presets ?? {},
+					positions: p.positions ?? {},
 					cuelists: p.cuelists ?? {},
 					cuelistPlayback: p.cuelistPlayback ?? {},
 					effectTemplates: p.effectTemplates ?? [],
@@ -159,6 +160,9 @@ export class LitesClient {
 				s.masterDimmer = m.masterDimmer
 				break
 			}
+			case 'positionsUpdate':
+				s.positions = (msg as Extract<ServerMessage, { type: 'positionsUpdate' }>).positions
+				break
 			case 'presetsUpdate':
 				s.presets = (msg as Extract<ServerMessage, { type: 'presetsUpdate' }>).presets
 				break

@@ -21,6 +21,7 @@ import type {
   OutputDriverConfig,
   UniverseOutputs,
   Preset,
+  Position,
   Profile,
   ShowState,
   SimplePageConfig,
@@ -50,6 +51,7 @@ interface ShowStore {
   blackout: boolean;
   masterDimmer: number;
   presets: Record<string, Preset>;
+  positions: Record<string, Position>;
   effectTemplates: EffectTemplate[];
   effectInstances: EffectInstance[];
   /** Show tempo; `beat` was the beat clock at performance.now() = `at` */
@@ -92,6 +94,8 @@ interface ShowStore {
 
   /** Patch CRUD broadcast — update profiles, fixtures, positions, params */
   applyPatchUpdate: (msg: PatchUpdateMsg) => void;
+
+  applyPositionsUpdate: (positions: Record<string, Position>) => void;
 
   /** Preset list changed */
   applyPresetsUpdate: (presets: Record<string, Preset>) => void;
@@ -168,6 +172,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
   blackout: false,
   masterDimmer: 255,
   presets: {},
+  positions: {},
   effectTemplates: [],
   effectInstances: [],
   tempo: { bpm: 120, beat: 0, at: 0 },
@@ -202,6 +207,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
       blackout: state.blackout,
       masterDimmer: state.masterDimmer ?? 255,
       presets: state.presets ?? {},
+      positions: state.positions ?? {},
       effectTemplates: state.effectTemplates ?? [],
       effectInstances: state.effectInstances ?? [],
       cuelists: state.cuelists ?? {},
@@ -235,6 +241,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
     }),
 
   applyPresetsUpdate: (presets) => set({ presets }),
+  applyPositionsUpdate: (positions) => set({ positions }),
 
   applyEffectsUpdate: (effectInstances) => set({ effectInstances }),
   applyTempoUpdate: (bpm, beat) => set({ tempo: { bpm, beat, at: performance.now() } }),

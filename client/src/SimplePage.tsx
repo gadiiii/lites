@@ -2,7 +2,8 @@
  * SimplePage.tsx — the Performer page, served at /simple.
  *
  * Connects with ?role=simple (no password). The server accepts only a few
- * messages from it: setBlackout, recallPreset, cuelistGo, flash, applyScene.
+ * messages from it: setBlackout, recallPreset, cuelistGo, flash, applyScene,
+ * recallPosition.
  * What appears here is set up on the Performer page of the main app.
  */
 import React, { useCallback, useEffect, useRef } from 'react';
@@ -23,6 +24,7 @@ function handleMessage(msg: ServerMessage) {
     case 'dmxUpdate':        s.applyDmxUpdate(msg); break;
     case 'patchUpdate':      s.applyPatchUpdate(msg); break;
     case 'presetsUpdate':    s.applyPresetsUpdate(msg.presets); break;
+    case 'positionsUpdate':  s.applyPositionsUpdate(msg.positions); break;
     case 'cuelistsUpdate':   s.applyCuelistsUpdate(msg.cuelists, msg.cuelistPlayback); break;
     case 'simplePageUpdate': s.applySimplePageUpdate(msg.config); break;
   }

@@ -23,7 +23,7 @@
  */
 
 import type { DMXOutput } from './output/DMXOutput.js';
-import { DMX_CHANNELS, MAX_UNIVERSES, FixtureDef, FixtureParams, Profile } from '@lites/shared';
+import { DMX_CHANNELS, MAX_UNIVERSES, FixtureDef, FixtureParams, Profile, isFineChannel } from '@lites/shared';
 
 const BUFFER_SIZE = DMX_CHANNELS * MAX_UNIVERSES;
 const ZERO_UNIVERSE = new Uint8Array(BUFFER_SIZE); // reused for shutdown frames
@@ -45,6 +45,30 @@ export function channelIndex(fixture: FixtureDef, offset: number): number {
   if (!Number.isInteger(universe) || universe < 1 || universe > MAX_UNIVERSES) return -1;
   if (channel < 0 || channel >= DMX_CHANNELS) return -1;
   return (universe - 1) * DMX_CHANNELS + channel;
+}
+
+/**
+ * Turn one fixture param into channel bytes. Pan and tilt get the fixture's
+ * mounting applied, and a second byte when the profile has a fine channel.
+ */
+export function eachByte(
+  fixture: FixtureDef, profile: Profile, param: string, value: number,
+  emit: (index: number, byte: number) => void,
+): void {
+  const { params } = profile;
+  if (isFineChannel(params, param)) return; // written along with pan / tilt
+  if (param !== 'pan' && param !== 'tilt') {
+    if (params[param] !== undefined) emit(channelIndex(fixture, params[param]), clamp255(value));
+    return;
+  }
+  const v = (param === 'pan' ? fixture.panInvert : fixture.tiltInvert) ? 255 - value : value;
+  const motor = fixture.panTiltSwap ? (param === 'pan' ? 'tilt' : 'pan') : param;
+  if (params[motor] === undefined) return;
+  const fine = params[`${motor}Fine`];
+  if (fine === undefined) { emit(channelIndex(fixture, params[motor]), clamp255(v)); return; }
+  const word = Math.round(Math.max(0, Math.min(255, v)) * 257); // 0–255 → 0–65535
+  emit(channelIndex(fixture, params[motor]), word >> 8);
+  emit(channelIndex(fixture, fine), word & 255);
 }
 
 export class DmxEngine {
@@ -148,7 +172,7 @@ export class DmxEngine {
     for (const paramName in profile.params) {
       const value = p[paramName];
       if (value === undefined) continue;
-      this.writeRaw(channelIndex(fixture, profile.params[paramName]), value);
+      eachByte(fixture, profile, paramName, value, (index, byte) => this.writeRaw(index, byte));
     }
   }
 

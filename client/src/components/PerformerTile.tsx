@@ -3,10 +3,11 @@
  * draws the preview in the main app, so the two can't drift apart.
  */
 import React, { useState } from 'react';
-import { MoonStar, Play, Zap } from 'lucide-react';
+import { Crosshair, MoonStar, Play, Zap } from 'lucide-react';
 import type { ClientMessage, SimpleTile } from '../types.js';
 import { useShowStore } from '../store/useShowStore.js';
 import { isHex, textOn } from '../color.js';
+import type { LookValues } from '../look.js';
 import LookTile, { useIsLive, useLookPicture } from './LookTile.js';
 import css from './looks.module.css';
 
@@ -22,6 +23,7 @@ export default function PerformerTile({ tile, send, onSelect, editing }: Props) 
   const blackout = useShowStore((s) => s.blackout);
   const defaultFade = useShowStore((s) => s.simplePageConfig.defaultFadeMs);
   const preset = useShowStore((s) => (tile.presetId ? s.presets[tile.presetId] : undefined));
+  const position = useShowStore((s) => (tile.positionId ? s.positions[tile.positionId] : undefined));
   const list = useShowStore((s) => (tile.cuelistId ? s.cuelists[tile.cuelistId] : undefined));
   const activeCue = useShowStore((s) => (tile.cuelistId ? s.cuelistPlayback[tile.cuelistId]?.activeCueId : null));
   const [held, setHeld] = useState(false);
@@ -34,10 +36,11 @@ export default function PerformerTile({ tile, send, onSelect, editing }: Props) 
     preset: preset?.values,
     scene: tile.sceneValues,
     cuelistGo: (nextCue ?? list?.cues[at])?.values,
+    position: position?.aims as LookValues | undefined,
     flash: undefined,
     blackout: undefined,
   }[tile.type];
-  const picture = useLookPicture(values);
+  const picture = useLookPicture(tile.type === 'position' ? undefined : values);
   const live = useIsLive(tile.type === 'cuelistGo' ? undefined : values);
 
   const color = isHex(tile.color) ? tile.color : undefined;
@@ -49,6 +52,7 @@ export default function PerformerTile({ tile, send, onSelect, editing }: Props) 
     // The tile's own fade wins over the page's
     const fadeMs = tile.fadeMs ?? defaultFade ?? 0;
     if (tile.type === 'preset' && tile.presetId) send({ type: 'recallPreset', presetId: tile.presetId, fadeMs });
+    else if (tile.type === 'position' && tile.positionId) send({ type: 'recallPosition', positionId: tile.positionId, fadeMs });
     else if (tile.type === 'cuelistGo' && tile.cuelistId) send({ type: 'cuelistGo', cuelistId: tile.cuelistId });
     else if (tile.type === 'blackout') send({ type: 'setBlackout', active: !blackout });
     else if (tile.type === 'scene' && tile.sceneValues) send({ type: 'applyScene', sceneValues: tile.sceneValues, fadeMs });
@@ -79,13 +83,13 @@ export default function PerformerTile({ tile, send, onSelect, editing }: Props) 
       />
     );
   }
-  const missing = tile.type === 'preset' ? !preset : tile.type === 'cuelistGo' ? !list : !tile.sceneValues;
+  const missing = tile.type === 'preset' ? !preset : tile.type === 'cuelistGo' ? !list : tile.type === 'position' ? !position : !tile.sceneValues;
   return (
     <LookTile
       {...common} name={tile.label} dot={color} picture={picture} live={live}
       sub={missing ? 'Not set up yet'
         : tile.type === 'cuelistGo' ? (nextCue ? `Next: ${nextCue.label}` : 'End of list') : undefined}
-      icon={tile.type === 'cuelistGo' ? <Play size={40} fill="#fff" color="#fff" aria-hidden /> : undefined}
+      icon={tile.type === 'cuelistGo' ? <Play size={40} fill="#fff" color="#fff" aria-hidden /> : tile.type === 'position' ? <Crosshair size={44} aria-hidden /> : undefined}
     />
   );
 }

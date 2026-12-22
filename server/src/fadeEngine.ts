@@ -13,7 +13,7 @@
  * so re-triggering mid-fade continues smoothly instead of jumping.
  */
 
-import { FixtureParams } from '@lites/shared';
+import { FixtureParams, fadeValue } from '@lites/shared';
 import { Patch } from './patch.js';
 
 interface ParamFade {
@@ -53,6 +53,14 @@ export class FadeEngine {
     }
   }
 
+  /** Someone set these params by hand: stop fading them, or the fade would take them back. */
+  release(edits: Record<string, Partial<FixtureParams>>): void {
+    if (this.fades.size === 0) return;
+    for (const [fixtureId, params] of Object.entries(edits)) {
+      for (const param of Object.keys(params)) this.fades.delete(`${fixtureId}${SEP}${param}`);
+    }
+  }
+
   /** Registered as a DmxEngine tick processor (before effects, so effects overlay on top). */
   tick(nowMs: number): void {
     if (this.fades.size === 0) return;
@@ -62,7 +70,6 @@ export class FadeEngine {
 
     for (const [key, fade] of this.fades.entries()) {
       const t = fade.durationMs > 0 ? Math.min(1, (nowMs - fade.startMs) / fade.durationMs) : 1;
-      const value = t >= 1 ? fade.to : fade.from + (fade.to - fade.from) * t;
 
       const sep = key.indexOf(SEP);
       const fixtureId = key.slice(0, sep);
@@ -73,7 +80,7 @@ export class FadeEngine {
         entry = {};
         perFixture.set(fixtureId, entry);
       }
-      entry[param] = value;
+      entry[param] = fadeValue(param, fade.from, fade.to, t);
 
       if (t >= 1) this.fades.delete(key);
     }

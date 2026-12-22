@@ -8,10 +8,42 @@ export interface Profile {
   name: string;
   channelCount: number;
   /** Maps param name → byte offset from fixture start address (0-indexed) */
+  /**
+   * `panFine` / `tiltFine` name the low bytes of 16-bit movement. They are
+   * filled in from pan and tilt, never set on their own.
+   */
   params: Record<string, number>;
+  /** Values a newly added fixture starts with, where 0 won't do. Pan and tilt start centered. */
+  defaults?: Record<string, number>;
 }
 
-export interface FixtureDef {
+/** True for a channel that only carries the low byte of pan or tilt. */
+export function isFineChannel(params: Record<string, number>, name: string): boolean {
+  return (name === 'panFine' && 'pan' in params) || (name === 'tiltFine' && 'tilt' in params);
+}
+
+/** Pan and tilt sit at mid travel; values may carry a fraction, for 16-bit lights. */
+export const CENTER = 127.5;
+
+/** How a moving light hangs, so that left is left whichever way up it is. */
+export interface Mounting {
+  panInvert?: boolean;
+  tiltInvert?: boolean;
+  panTiltSwap?: boolean;
+}
+
+/**
+ * Channels made of slots (gobos, color wheels, shutters, built-in programs).
+ * Fading one shows every slot on the way and can trip a reset, so they jump.
+ */
+const SLOTS = /^(gobo|colorWheel|colorMacro|prism|strobe|shutter|auto|maintenance|speed|animation|effect)/;
+
+/** One param of a crossfade, `t` from 0 to 1. */
+export function fadeValue(param: string, from: number, to: number, t: number): number {
+  return t >= 1 || SLOTS.test(param) ? to : from + (to - from) * t;
+}
+
+export interface FixtureDef extends Mounting {
   id: string;
   name: string;
   /** DMX start address, 1-indexed (1–512) */
@@ -50,6 +82,20 @@ export interface Group {
   fixtureIds: string[];
 }
 
+// ── Positions ─────────────────────────────────────────────────────────────────
+
+/** Where one moving light points: 0–255, with fractions for 16-bit lights. */
+export interface Aim { pan: number; tilt: number }
+
+/** A named spot on stage, with the aim each moving light needs to hit it. */
+export interface Position {
+  id: string;
+  name: string;
+  /** fixtureId → aim */
+  aims: Record<string, Aim>;
+  createdAt: number; // epoch ms
+}
+
 // ── Presets ───────────────────────────────────────────────────────────────────
 
 export interface Preset {
@@ -57,6 +103,8 @@ export interface Preset {
   name: string;
   /** fixtureId → captured params at save time */
   values: Record<string, Partial<FixtureParams>>;
+  /** fixtureId → position it was at. Re-aiming that position updates `values`. */
+  aimedAt?: Record<string, string>;
   createdAt: number; // epoch ms
 }
 
@@ -137,6 +185,8 @@ export interface Cue {
   number: number; // float, e.g. 1, 2, 2.5
   /** fixtureId → params for this cue (captured from live state when recorded) */
   values: Record<string, Partial<FixtureParams>>;
+  /** fixtureId → position it was at. Re-aiming that position updates `values`. */
+  aimedAt?: Record<string, string>;
   fadeIn: number;   // seconds
   fadeOut: number;  // seconds
   followMode: FollowMode;
@@ -157,7 +207,7 @@ export interface CuelistPlayback {
 
 // ── Simple Performer Page ─────────────────────────────────────────────────────
 
-export type SimpleTileType = 'preset' | 'cuelistGo' | 'blackout' | 'flash' | 'scene';
+export type SimpleTileType = 'preset' | 'cuelistGo' | 'blackout' | 'flash' | 'scene' | 'position';
 
 export interface SimpleTile {
   id: string;
@@ -170,6 +220,7 @@ export interface SimpleTile {
   presetId?: string;                                    // type=preset
   cuelistId?: string;                                   // type=cuelistGo
   fixtureIds?: string[];                                // type=flash
+  positionId?: string;                                  // type=position
   sceneValues?: Record<string, Partial<FixtureParams>>; // type=scene
   /** Per-tile transition override (ms). undefined = use page defaultFadeMs. */
   fadeMs?: number;
@@ -340,6 +391,8 @@ export interface ShowState {
   masterDimmer: number;
   groups: Record<string, Group>;
   presets: Record<string, Preset>;
+  /** Saved aims for moving lights (persisted) */
+  positions: Record<string, Position>;
   /** Built-in effect templates (read-only, not persisted) */
   effectTemplates: EffectTemplate[];
   /** User-created effect instances (persisted) */
@@ -425,7 +478,7 @@ export interface SetMasterDimmerMsg {
 }
 
 // Patch CRUD
-export interface AddFixtureMsg {
+export interface AddFixtureMsg extends Mounting {
   type: 'addFixture';
   name: string;
   address: number;
@@ -436,7 +489,7 @@ export interface AddFixtureMsg {
 export interface UpdateFixtureMsg {
   type: 'updateFixture';
   fixtureId: string;
-  changes: { name?: string; address?: number; universe?: number; profileId?: string };
+  changes: { name?: string; address?: number; universe?: number; profileId?: string } & Mounting;
 }
 
 export interface DeleteFixtureMsg {
@@ -449,12 +502,13 @@ export interface AddProfileMsg {
   name: string;
   channelCount: number;
   params: Record<string, number>;
+  defaults?: Record<string, number>;
 }
 
 export interface UpdateProfileMsg {
   type: 'updateProfile';
   profileId: string;
-  changes: { name?: string; channelCount?: number; params?: Record<string, number> };
+  changes: { name?: string; channelCount?: number; params?: Record<string, number>; defaults?: Record<string, number> };
 }
 
 export interface DeleteProfileMsg {
@@ -526,6 +580,35 @@ export interface UpdatePresetMsg {
   presetId: string;
   /** If provided, replace the preset's scope with these fixtures. Otherwise re-use existing scope. */
   fixtureIds?: string[];
+}
+
+// Positions
+/** Save where these moving lights point right now. */
+export interface AddPositionMsg {
+  type: 'addPosition';
+  name: string;
+  fixtureIds: string[];
+}
+
+/** Rename, or re-aim `fixtureIds` to where they point now. Presets and cues saved there follow. */
+export interface UpdatePositionMsg {
+  type: 'updatePosition';
+  positionId: string;
+  name?: string;
+  fixtureIds?: string[];
+}
+
+export interface DeletePositionMsg {
+  type: 'deletePosition';
+  positionId: string;
+}
+
+export interface RecallPositionMsg {
+  type: 'recallPosition';
+  positionId: string;
+  /** Only move these lights. Default: every light in the position. */
+  fixtureIds?: string[];
+  fadeMs?: number;
 }
 
 // Effects
@@ -809,6 +892,10 @@ export type ClientMessage =
   | DeletePresetMsg
   | RenamePresetMsg
   | UpdatePresetMsg
+  | AddPositionMsg
+  | UpdatePositionMsg
+  | DeletePositionMsg
+  | RecallPositionMsg
   | AddEffectMsg
   | UpdateEffectMsg
   | RemoveEffectMsg
@@ -885,6 +972,11 @@ export interface PatchUpdateMsg {
 export interface PresetsUpdateMsg {
   type: 'presetsUpdate';
   presets: Record<string, Preset>;
+}
+
+export interface PositionsUpdateMsg {
+  type: 'positionsUpdate';
+  positions: Record<string, Position>;
 }
 
 export interface EffectsUpdateMsg {
@@ -975,6 +1067,7 @@ export type ServerMessage =
   | ErrorMsg
   | PatchUpdateMsg
   | PresetsUpdateMsg
+  | PositionsUpdateMsg
   | EffectsUpdateMsg
   | TempoUpdateMsg
   | CuelistsUpdateMsg
@@ -996,7 +1089,7 @@ export type ServerMessage =
 export const CONTROL_MESSAGE_TYPES = [
   'setFixture', 'setFixtures', 'setGroup',
   'setBlackout', 'toggleBlackout', 'setMasterDimmer', 'adjustMasterDimmer',
-  'recallPreset', 'applyScene', 'flash', 'toggleEffect',
+  'recallPreset', 'recallPosition', 'applyScene', 'flash', 'toggleEffect',
   'tapTempo', 'setTempo', 'adjustTempo',
   'cuelistGo', 'cuelistBack', 'cuelistStop', 'jumpToCue',
   'timelineGo', 'timelineStop', 'timelineJump',
@@ -1022,6 +1115,7 @@ export interface ControlStatus {
     fading: boolean;
   }>;
   presets: Array<{ id: string; name: string }>;
+  positions: Array<{ id: string; name: string }>;
   groups: Array<{ id: string; name: string; fixtureIds: string[] }>;
   effects: Array<{ id: string; name: string; active: boolean; fixtureIds: string[] }>;
   timelines: Array<{ id: string; name: string; playing: boolean; positionMs: number; durationMs: number; loop: boolean }>;

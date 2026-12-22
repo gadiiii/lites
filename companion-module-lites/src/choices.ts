@@ -27,6 +27,10 @@ export function presetChoices(s: LitesState): DropdownChoice<string>[] {
 	return orNone(byName(Object.values(s.presets)).map((p) => ({ id: p.id, label: p.name })))
 }
 
+export function positionChoices(s: LitesState): DropdownChoice<string>[] {
+	return orNone(byName(Object.values(s.positions)).map((p) => ({ id: p.id, label: p.name })))
+}
+
 export function groupChoices(s: LitesState): DropdownChoice<string>[] {
 	return orNone(byName(Object.values(s.groups)).map((g) => ({ id: g.id, label: g.name })))
 }

@@ -49,6 +49,7 @@ const DEFAULT_SHOW: ShowState = {
   masterDimmer: 255,
   groups: {},
   presets: {},
+  positions: {},
   effectTemplates: [], // not persisted, populated by effectsEngine
   effectInstances: [],
   tempoBpm: 120,
@@ -103,6 +104,7 @@ export class Persistence {
         masterDimmer: parsed.masterDimmer ?? 255,
         groups: parsed.groups ?? {},
         presets: parsed.presets ?? {},
+        positions: parsed.positions ?? {},
         effectInstances: parsed.effectInstances ?? [],
         tempoBpm: parsed.tempoBpm ?? 120,
         cuelists: parsed.cuelists ?? {},

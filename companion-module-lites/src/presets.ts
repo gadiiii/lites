@@ -98,6 +98,20 @@ export function UpdatePresets(self: ModuleInstance, keys: VariableKeys): void {
 		sections.push({ id: 'presets', name: 'Presets', definitions: [{ id: 'presets', name: 'Recall', type: 'simple', presets: presetIds }] })
 	}
 
+	// ── Positions (moving lights) ───────────────────────────────────────────
+	const positionIds = byName(Object.values(s.positions)).map((p) =>
+		add(`position_${p.id}`, {
+			type: 'simple',
+			name: p.name,
+			style: style(p.name, COLORS.grey),
+			steps: [{ down: [{ actionId: 'position_recall', options: { position: p.id, fade: 0 } }], up: [] }],
+			feedbacks: [],
+		}),
+	)
+	if (positionIds.length) {
+		sections.push({ id: 'positions', name: 'Positions', definitions: [{ id: 'positions', name: 'Aim', type: 'simple', presets: positionIds }] })
+	}
+
 	// ── Master & blackout ───────────────────────────────────────────────────
 	sections.push({
 		id: 'master',

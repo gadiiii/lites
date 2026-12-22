@@ -3,11 +3,11 @@ import { T } from '../theme.js';
 import { Btn, Input, Select, Label, SubTabBar, EmptyState } from '../ui.js';
 import { confirmAction } from './ConfirmDialog.js';
 import { useShowStore } from '../store/useShowStore.js';
-import type { Group, Profile, FixtureDef } from '../types.js';
+import type { Group, Mounting, Profile, FixtureDef } from '../types.js';
 import OflSearchModal from './OflSearchModal.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
 import { useViewportClass } from '../useViewport.js';
-import { DMX_CHANNELS, MAX_UNIVERSES } from '@lites/shared';
+import { DMX_CHANNELS, isFineChannel, MAX_UNIVERSES } from '@lites/shared';
 
 interface Props { ws: ReturnType<typeof useWebSocket>; }
 
@@ -35,6 +35,21 @@ function hasOverlap(
   return ranges.some((r) => addr <= r.end && end >= r.start);
 }
 
+const MOUNTING: [keyof Mounting, string][] = [
+  ['panInvert', 'Flip left and right'], ['tiltInvert', 'Flip up and down'], ['panTiltSwap', 'Swap pan and tilt'],
+];
+
+const PROFILE_ROW: React.CSSProperties = { display: 'grid', gridTemplateColumns: '48px minmax(0, 1fr) 60px 30px', gap: 5, alignItems: 'center' };
+
+/** Common layouts to start a profile from */
+const TEMPLATES: { id: string; label: string; name: string; channels: string[] }[] = [
+  { id: 'par', label: 'RGB with dimmer', name: '', channels: ['dimmer', 'red', 'green', 'blue'] },
+  { id: 'mover', label: 'Moving head', name: 'Moving head',
+    channels: ['pan', 'panFine', 'tilt', 'tiltFine', 'speed', 'dimmer', 'strobe', 'red', 'green', 'blue', 'white'] },
+  { id: 'spot', label: 'Moving head with gobos', name: 'Moving spot',
+    channels: ['pan', 'panFine', 'tilt', 'tiltFine', 'speed', 'dimmer', 'strobe', 'colorWheel', 'gobo', 'prism', 'focus'] },
+];
+
 // ── Add/Edit Fixture form ─────────────────────────────────────────────────────
 function FixtureForm({
   profiles,
@@ -46,7 +61,7 @@ function FixtureForm({
   profiles: Record<string, Profile>;
   fixtures: Record<string, FixtureDef>;
   editFixture?: FixtureDef;
-  onSave: (name: string, address: number, profileId: string, universe: number) => void;
+  onSave: (name: string, address: number, profileId: string, universe: number, mounting: Mounting) => void;
   onCancel: () => void;
 }) {
   const [name, setName] = useState(editFixture?.name ?? '');
@@ -54,7 +69,12 @@ function FixtureForm({
   const [universe, setUniverse] = useState(editFixture?.universe ?? 1);
   const [profileId, setProfileId] = useState(editFixture?.profileId ?? Object.keys(profiles)[0] ?? '');
 
+  const [mounting, setMounting] = useState<Mounting>({
+    panInvert: !!editFixture?.panInvert, tiltInvert: !!editFixture?.tiltInvert, panTiltSwap: !!editFixture?.panTiltSwap,
+  });
+
   const profile = profiles[profileId];
+  const moves = !!profile && 'pan' in profile.params && 'tilt' in profile.params;
   const ranges = getOccupiedRanges(fixtures, profiles, universe, editFixture?.id);
   const overlap = profile ? hasOverlap(address, profile.channelCount, ranges) : false;
   const tooHigh = profile ? address + profile.channelCount - 1 > DMX_CHANNELS : false;
@@ -123,10 +143,23 @@ function FixtureForm({
           {': '}{Object.entries(profile.params).map(([k, v]) => `${k}@${address + v}`).join(', ')}
         </div>
       )}
+      {moves && (
+        <fieldset style={{ border: 0, padding: 0, margin: '12px 0 0' }}>
+          <legend style={{ padding: 0, fontSize: 13, color: T.muted }}>If it moves the wrong way</legend>
+          <div style={{ display: 'flex', gap: '0 20px', flexWrap: 'wrap' }}>
+            {MOUNTING.map(([key, label]) => (
+              <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 44, fontSize: 14, cursor: 'pointer' }}>
+                <input type="checkbox" checked={!!mounting[key]} onChange={(e) => setMounting({ ...mounting, [key]: e.target.checked })} />
+                {label}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
         <Btn
           variant="primary"
-          onClick={() => { if (name && profileId && !overlap && !tooHigh) onSave(name, address, profileId, universe); }}
+          onClick={() => { if (name && profileId && !overlap && !tooHigh) onSave(name, address, profileId, universe, moves ? mounting : {}); }}
         >
           {editFixture ? 'Save Changes' : 'Add fixture'}
         </Btn>
@@ -136,74 +169,118 @@ function FixtureForm({
   );
 }
 
-// ── Add profile form ──────────────────────────────────────────────────────────
-function ProfileForm({ onSave, onCancel }: {
-  onSave: (name: string, channelCount: number, params: Record<string, number>) => void;
+// ── Add/Edit profile form ──────────────────────────────────────────────────────────
+function ProfileForm({ editProfile, onSave, onCancel }: {
+  editProfile?: Profile;
+  onSave: (name: string, channelCount: number, params: Record<string, number>, defaults: Record<string, number>) => void;
   onCancel: () => void;
 }) {
-  const [name, setName] = useState('');
-  const [params, setParams] = useState<Array<{ key: string; offset: string }>>([
-    { key: 'dimmer', offset: '0' },
-    { key: 'red', offset: '1' },
-    { key: 'green', offset: '2' },
-    { key: 'blue', offset: '3' },
-  ]);
+  // Channels are numbered from 1 here, the way fixture manuals do
+  const rows = (channels: string[]) => channels.map((key, i) => ({ key, channel: String(i + 1), start: '' }));
+  const [name, setName] = useState(editProfile?.name ?? '');
+  const [params, setParams] = useState<Array<{ key: string; channel: string; start: string }>>(
+    editProfile
+      ? Object.entries(editProfile.params).sort(([, a], [, b]) => a - b)
+        .map(([key, o]) => ({ key, channel: String(o + 1), start: String(editProfile.defaults?.[key] ?? '') }))
+      : rows(TEMPLATES[0].channels),
+  );
+  const [count, setCount] = useState(editProfile ? String(editProfile.channelCount) : '');
 
-  const channelCount = Math.max(...params.map((p) => Number(p.offset) || 0)) + 1;
+  const last = Math.max(1, ...params.map((p) => Number(p.channel) || 1));
+  const channelCount = Math.min(DMX_CHANNELS, Math.max(last, Number(count) || 0)); // some lights have channels you don't use
+  const names = params.map((p) => p.key.trim()).filter(Boolean);
+  const problem = !name.trim() ? 'Give it a name'
+    : new Set(names).size < names.length ? 'Two channels have the same name'
+    : new Set(params.map((p) => p.channel)).size < params.length ? 'Two rows use the same channel number' : null;
 
-  const addParam = () => setParams([...params, { key: '', offset: String(params.length) }]);
+  const addParam = () => setParams([...params, { key: '', channel: String(last + 1), start: '' }]);
   const removeParam = (i: number) => setParams(params.filter((_, j) => j !== i));
-  const updateParam = (i: number, field: 'key' | 'offset', val: string) =>
+  const updateParam = (i: number, field: 'key' | 'channel' | 'start', val: string) =>
     setParams(params.map((p, j) => j === i ? { ...p, [field]: val } : p));
 
   const handleSave = () => {
-    if (!name) return;
+    if (problem) return;
     const paramMap: Record<string, number> = {};
     for (const p of params) {
-      if (p.key) paramMap[p.key] = Number(p.offset) || 0;
+      if (p.key.trim()) paramMap[p.key.trim()] = Math.max(0, Math.min(DMX_CHANNELS, Number(p.channel) || 1) - 1);
     }
-    onSave(name, channelCount, paramMap);
+    const defaults: Record<string, number> = {};
+    for (const p of params) {
+      const key = p.key.trim();
+      if (key && p.start !== '' && !isFineChannel(paramMap, key)) defaults[key] = Math.max(0, Math.min(255, Number(p.start) || 0));
+    }
+    onSave(name.trim(), channelCount, paramMap, defaults);
   };
 
   return (
     <div style={{ background: T.surface2, borderRadius: T.radius, padding: 16, marginBottom: 12 }}>
+      {!editProfile && (
+        <div style={{ marginBottom: 12 }}>
+          <Label as="span">Start from</Label>
+          <Select
+            aria-label="Start from" style={{ width: '100%', boxSizing: 'border-box' }} defaultValue="par"
+            onChange={(e) => {
+              const t = TEMPLATES.find((x) => x.id === e.target.value)!;
+              setParams(rows(t.channels));
+              if (!name || TEMPLATES.some((x) => x.name === name)) setName(t.name);
+            }}
+          >
+            {TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+          </Select>
+        </div>
+      )}
       <div style={{ marginBottom: 12 }}>
         <Label as="span">Profile name</Label>
         <Input
-          style={{ width: 200, boxSizing: 'border-box' }}
+          style={{ width: '100%', boxSizing: 'border-box' }}
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="RGB + Dimmer"
         />
       </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div style={{ display: 'grid', gap: 6 }}>
+        <div style={{ ...PROFILE_ROW, fontSize: 13, color: T.muted }}><span>Ch.</span><span>Controls</span><span>Starts at</span></div>
         {params.map((p, i) => (
-          <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div key={i} style={PROFILE_ROW}>
             <Input
-              style={{ width: 120 }}
+              aria-label={`Channel number, row ${i + 1}`} style={{ width: '100%', boxSizing: 'border-box', paddingInline: 7 }}
+              type="number"
+              min={1}
+              max={DMX_CHANNELS}
+              value={p.channel}
+              onChange={(e) => updateParam(i, 'channel', e.target.value)}
+            />
+            <Input
+              aria-label={`What channel ${p.channel} controls`} style={{ width: '100%', boxSizing: 'border-box', paddingInline: 7 }}
               value={p.key}
               onChange={(e) => updateParam(i, 'key', e.target.value)}
               placeholder="param name"
             />
-            <span style={{ color: T.dim, fontSize: 14 }}>at offset</span>
             <Input
-              style={{ width: 60 }}
+              aria-label={`Starting value of channel ${p.channel}`} style={{ width: '100%', boxSizing: 'border-box', paddingInline: 7 }}
               type="number"
               min={0}
-              max={511}
-              value={p.offset}
-              onChange={(e) => updateParam(i, 'offset', e.target.value)}
+              max={255}
+              value={p.start}
+              placeholder={p.key === 'pan' || p.key === 'tilt' ? 'mid' : '0'}
+              disabled={p.key === 'panFine' || p.key === 'tiltFine'}
+              onChange={(e) => updateParam(i, 'start', e.target.value)}
             />
-            <Btn variant="ghost" size="sm" style={{ color: T.danger }} onClick={() => removeParam(i)}>✕</Btn>
+            <Btn variant="ghost" size="sm" aria-label={`Remove channel ${p.channel}`} style={{ color: T.danger, padding: 0 }} onClick={() => removeParam(i)}>✕</Btn>
           </div>
         ))}
       </div>
       <Btn variant="ghost" style={{ marginTop: 8 }} onClick={addParam}>+ Add channel</Btn>
       <div style={{ color: T.dim, fontSize: 13, fontFamily: T.font, marginTop: 6 }}>
-        {channelCount} channel{channelCount !== 1 ? 's' : ''}
+        Lights you add start at these values. If a light stays dark at full, its shutter may be closed: raise where strobe starts.
       </div>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 14 }}>
+        Channels in total
+        <Input type="number" min={last} max={DMX_CHANNELS} style={{ width: 72 }} value={count} placeholder={String(last)} onChange={(e) => setCount(e.target.value)} />
+      </label>
+      {problem && names.length > 0 && <div role="status" style={{ marginTop: 8, fontSize: 13, color: T.danger }}>{problem}</div>}
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-        <Btn variant="primary" onClick={handleSave}>Add profile</Btn>
+        <Btn variant="primary" onClick={handleSave} disabled={!!problem}>{editProfile ? 'Save changes' : 'Add profile'}</Btn>
         <Btn variant="ghost" onClick={onCancel}>Cancel</Btn>
       </div>
     </div>
@@ -221,6 +298,7 @@ export default function PatchPage({ ws }: Props) {
   const [showAddFixture, setShowAddFixture] = useState(false);
   const [editFixtureId, setEditFixtureId] = useState<string | null>(null);
   const [showAddProfile, setShowAddProfile] = useState(false);
+  const [editProfileId, setEditProfileId] = useState<string | null>(null);
   const [showOfl, setShowOfl] = useState(false);
   const [rightTab, setRightTab] = useState<'fixtures' | 'groups'>('fixtures');
 
@@ -229,18 +307,19 @@ export default function PatchPage({ ws }: Props) {
     [fixtures]
   );
 
-  const handleAddFixture = (name: string, address: number, profileId: string, universe: number) => {
-    ws.send({ type: 'addFixture', name, address, universe, profileId });
+  const handleAddFixture = (name: string, address: number, profileId: string, universe: number, mounting: Mounting) => {
+    ws.send({ type: 'addFixture', name, address, universe, profileId, ...mounting });
     setShowAddFixture(false);
   };
 
-  const handleUpdateFixture = (fixtureId: string, name: string, address: number, profileId: string, universe: number) => {
+  const handleUpdateFixture = (fixtureId: string, name: string, address: number, profileId: string, universe: number, mounting: Mounting) => {
     const f = fixtures[fixtureId];
     const changes: Record<string, unknown> = {};
     if (name !== f.name) changes.name = name;
     if (address !== f.address) changes.address = address;
     if (universe !== (f.universe ?? 1)) changes.universe = universe;
     if (profileId !== f.profileId) changes.profileId = profileId;
+    for (const [key] of MOUNTING) if (key in mounting && !!mounting[key] !== !!f[key]) changes[key] = !!mounting[key];
     if (Object.keys(changes).length > 0) {
       ws.send({ type: 'updateFixture', fixtureId, changes });
     }
@@ -253,9 +332,11 @@ export default function PatchPage({ ws }: Props) {
     }
   };
 
-  const handleAddProfile = (name: string, channelCount: number, params: Record<string, number>) => {
-    ws.send({ type: 'addProfile', name, channelCount, params });
+  const handleSaveProfile = (name: string, channelCount: number, params: Record<string, number>, defaults: Record<string, number>) => {
+    if (editProfileId) ws.send({ type: 'updateProfile', profileId: editProfileId, changes: { name, channelCount, params, defaults } });
+    else ws.send({ type: 'addProfile', name, channelCount, params, defaults });
     setShowAddProfile(false);
+    setEditProfileId(null);
   };
 
   const handleDeleteProfile = async (profileId: string) => {
@@ -321,14 +402,14 @@ export default function PatchPage({ ws }: Props) {
           </span>
           <div style={{ display: 'flex', gap: 6 }}>
             <Btn variant="ghost" size="sm" onClick={() => setShowOfl(true)}>Import OFL</Btn>
-            <Btn variant="primary" size="sm" onClick={() => setShowAddProfile(!showAddProfile)}>+ New</Btn>
+            <Btn variant="primary" size="sm" onClick={() => { setShowAddProfile(!showAddProfile); setEditProfileId(null); }}>+ New</Btn>
           </div>
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', padding: 12 }}>
           {showAddProfile && (
             <ProfileForm
-              onSave={handleAddProfile}
+              onSave={handleSaveProfile}
               onCancel={() => setShowAddProfile(false)}
             />
           )}
@@ -338,6 +419,9 @@ export default function PatchPage({ ws }: Props) {
           ) : (
             Object.values(profiles).map((p) => {
               const inUse = Object.values(fixtures).some((f) => f.profileId === p.id);
+              if (editProfileId === p.id) {
+                return <ProfileForm key={p.id} editProfile={p} onSave={handleSaveProfile} onCancel={() => setEditProfileId(null)} />;
+              }
               return (
                 <div key={p.id} style={{
                   background: T.surface,
@@ -350,9 +434,11 @@ export default function PatchPage({ ws }: Props) {
                     <div>
                       <div style={{ fontWeight: 500, fontSize: 14, color: T.text }}>{p.name}</div>
                       <div style={{ fontFamily: T.font, fontSize: 13, color: T.dim, marginTop: 2 }}>
-                        {p.channelCount} channels: {Object.entries(p.params).map(([k, v]) => `${k}:${v}`).join(', ')}
+                        {p.channelCount} channels: {Object.entries(p.params).sort(([, a], [, b]) => a - b).map(([k, v]) => `${v + 1} ${k}`).join(', ')}
                       </div>
                     </div>
+                    <div style={{ display: 'flex', gap: 6, flexShrink: 0, marginLeft: 8 }}>
+                    <Btn size="sm" onClick={() => { setEditProfileId(p.id); setShowAddProfile(false); }}>Edit</Btn>
                     <Btn
                       variant="danger"
                       size="sm"
@@ -362,6 +448,7 @@ export default function PatchPage({ ws }: Props) {
                     >
                       Delete
                     </Btn>
+                    </div>
                   </div>
                 </div>
               );
@@ -421,7 +508,7 @@ export default function PatchPage({ ws }: Props) {
                             profiles={profiles}
                             fixtures={fixtures}
                             editFixture={f}
-                            onSave={(name, address, profileId, universe) => handleUpdateFixture(f.id, name, address, profileId, universe)}
+                            onSave={(...edits) => handleUpdateFixture(f.id, ...edits)}
                             onCancel={() => setEditFixtureId(null)}
                           />
                         </td>
@@ -464,7 +551,7 @@ export default function PatchPage({ ws }: Props) {
       {showOfl && (
         <OflSearchModal
           onImport={(profile) => {
-            ws.send({ type: 'addProfile', name: profile.name, channelCount: profile.channelCount, params: profile.params });
+            ws.send({ type: 'addProfile', name: profile.name, channelCount: profile.channelCount, params: profile.params, defaults: profile.defaults });
           }}
           onClose={() => setShowOfl(false)}
         />

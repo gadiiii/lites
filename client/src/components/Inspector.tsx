@@ -6,7 +6,8 @@
  * heads get a position pad. Edits go to every selected fixture; the readouts
  * follow the first one.
  */
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { CENTER, isFineChannel } from '@lites/shared';
 import { X } from 'lucide-react';
 import { T } from '../theme.js';
 import { hsvToRgb, rgbToHsv } from '../color.js';
@@ -15,7 +16,8 @@ import type { useWebSocket } from '../ws/useWebSocket.js';
 import type { FixtureParams, Profile } from '../types.js';
 import ColorPad from './ColorPad.js';
 import Fader from './Fader.js';
-import XYPad from './XYPad.js';
+import AimPad from './AimPad.js';
+import Positions from './Positions.js';
 import css from './live.module.css';
 
 // Only channels that make colored light get a color; the rest stay neutral
@@ -39,6 +41,8 @@ const css3 = (c: readonly number[]) => `rgb(${c.join(',')})`;
 const has = (p: Profile | undefined, ...names: string[]) => !!p && names.every((n) => p.params[n] !== undefined);
 const isRgb = (p: Profile | undefined) => has(p, 'red', 'green', 'blue');
 
+const clamp255 = (v: number) => Math.max(0, Math.min(255, v));
+
 type Tab = 'color' | 'channels' | 'position';
 
 interface Props {
@@ -53,6 +57,7 @@ export default function Inspector({ ws, docked }: Props) {
   const profiles = useShowStore((s) => s.profiles);
   const groupName = useShowStore((s) => (s.selectedGroupId ? s.groups[s.selectedGroupId]?.name : undefined));
   const [wanted, setTab] = useState<Tab>('color');
+  const [fine, setFine] = useState(false);
   /** Hue survives going through white, where RGB alone can't tell it */
   const picked = useRef({ h: 0, s: 0, rgb: '' });
 
@@ -60,7 +65,8 @@ export default function Inspector({ ws, docked }: Props) {
   const profileOf = (id: string) => profiles[fixtures[id]?.profileId];
   const colorId = selected.find((id) => isRgb(profileOf(id)));
   const dimId = selected.find((id) => has(profileOf(id), 'dimmer'));
-  const moveId = selected.find((id) => has(profileOf(id), 'pan', 'tilt'));
+  const movers = useMemo(() => ids.filter((id) => has(profiles[fixtures[id]?.profileId], 'pan', 'tilt')), [ids, fixtures, profiles]);
+  const moveId = movers[0] as string | undefined;
   const first = selected[0];
 
   const firstParams = useShowStore((s) => (first ? s.fixtureParams[first] : undefined)) as Record<string, number> | undefined;
@@ -80,6 +86,8 @@ export default function Inspector({ ws, docked }: Props) {
       ws.setParams(id, partial);
     }
   };
+  const aim = (change: (now: FixtureParams) => { pan: number; tilt: number }) =>
+    edit((p, now) => (has(p, 'pan', 'tilt') ? change(now) as Partial<FixtureParams> : null));
   const setChannel = (name: string, v: number) => edit((p) => (has(p, name) ? { [name]: v } as Partial<FixtureParams> : null));
 
   // ── Color ──────────────────────────────────────────────────────────────────
@@ -112,7 +120,7 @@ export default function Inspector({ ws, docked }: Props) {
   // ── What to show ───────────────────────────────────────────────────────────
   const profile = profileOf(first);
   const channels = Object.entries(profile?.params ?? {})
-    .filter(([name]) => name !== 'dimmer' && !(moveId && (name === 'pan' || name === 'tilt')))
+    .filter(([name]) => name !== 'dimmer' && !isFineChannel(profile?.params ?? {}, name) && !(moveId && (name === 'pan' || name === 'tilt')))
     .sort(([, a], [, b]) => a - b)
     .map(([name]) => name);
   const tabs: { id: Tab; label: string }[] = [
@@ -158,17 +166,22 @@ export default function Inspector({ ws, docked }: Props) {
               <div key={name} className={css.channel}>
                 <span style={{ color: CHANNEL_COLORS[name] ?? T.muted }}>{channelLabel(name)}</span>
                 <Fader value={firstParams?.[name] ?? 0} width={44} color={CHANNEL_COLORS[name] ?? T.muted} label={channelLabel(name)} onChange={(v) => setChannel(name, v)} />
-                {firstParams?.[name] ?? 0}
+                {Math.round(firstParams?.[name] ?? 0)}
               </div>
             ))}
           </div>
         )}
         {tab === 'position' && (
           <div className={css.position}>
-            <XYPad
-              pan={moveParams?.pan ?? 0} tilt={moveParams?.tilt ?? 0} size={docked ? 150 : 200}
-              onChange={(pan, tilt) => edit((p) => (has(p, 'pan', 'tilt') ? { pan, tilt } as Partial<FixtureParams> : null))}
+            <AimPad
+              pan={moveParams?.pan ?? CENTER} tilt={moveParams?.tilt ?? CENTER} fine={fine}
+              onAim={(pan, tilt) => aim(() => ({ pan, tilt }))}
+              onNudge={(pan, tilt) => aim((now) => ({ pan: clamp255((now.pan ?? CENTER) + pan), tilt: clamp255((now.tilt ?? CENTER) + tilt) }))}
             />
+            <div className={css.aimTools}>
+              <button aria-pressed={fine} onClick={() => setFine(!fine)} title="Drag to nudge each light from where it is">Fine</button>
+              <button onClick={() => aim(() => ({ pan: CENTER, tilt: CENTER }))}>Center</button>
+            </div>
           </div>
         )}
         {!tab && !dimId && <div className={css.empty}>This profile has no channels. Edit it in Setup, under Patch.</div>}
@@ -181,6 +194,8 @@ export default function Inspector({ ws, docked }: Props) {
           ))}
         </div>
       )}
+
+      {tab === 'position' && <Positions movers={movers} ws={ws} />}
 
       <div className={css.quick}>
         <button onClick={() => setLevel(false)}>Off</button>

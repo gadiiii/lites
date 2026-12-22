@@ -1,6 +1,6 @@
 {
   "name": "lites-companion-module",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Bitfocus Companion module for the lites DMX controller",
   "main": "dist/main.js",
   "type": "module",
