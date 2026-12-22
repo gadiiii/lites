@@ -15,8 +15,11 @@ import { T } from '../theme.js';
 import { fixtureLight, rgb } from '../light.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
 
-const R_OUTER  = 28;  // outer ring
-const R_LENS   = 20;  // lens fill
+const R_LENS   = 26;  // lens, in stage units
+const MIN_LENS = 17;  // never smaller than this on screen (px)
+/** Zoomed out further than this, only selected fixtures keep their name */
+const LABEL_ZOOM = 0.4;
+const MIN_HIT  = 24;  // fingertip-sized touch target (px)
 const R_POOL   = 190; // how far its light reaches
 
 interface Props {
@@ -97,7 +100,8 @@ export default function FixtureCircle({ fixtureId, zoom, ws }: Props) {
   // Early return only after every hook has run (rules of hooks)
   if (!fixture || !params || !position) return null;
 
-  const lens = rgb(fixtureLight(params, profile, blackout, master));
+  const lens = rgb(fixtureLight(params, profile, blackout, master).map((v) => Math.max(v, 22)));
+  const r = Math.max(R_LENS, MIN_LENS / zoom);
 
   return (
     <Group
@@ -109,32 +113,33 @@ export default function FixtureCircle({ fixtureId, zoom, ws }: Props) {
       onClick={handleClick}
       onTap={handleClick}
     >
-      {/* Body */}
+      {/* Touch target */}
+      <Circle radius={Math.max(r, MIN_HIT / zoom)} fill="rgba(0,0,0,0)" />
+      {/* Lens: always a little visible, so an unlit fixture can still be found */}
       <Circle
-        radius={R_OUTER}
-        fill={T.panel}
-        stroke={isSelected ? '#ffffff' : T.border2}
-        strokeWidth={isSelected ? 3 : 1.5}
+        radius={r}
+        fill={lens}
+        stroke={isSelected ? '#ffffff' : 'rgba(255,255,255,0.32)'}
+        strokeWidth={(isSelected ? 3.5 : 1.5) / zoom}
+        listening={false}
       />
-      {/* Lens */}
-      <Circle radius={R_LENS} fill={lens} stroke={T.stage} strokeWidth={1} listening={false} />
 
       {/* Name label */}
-      <Text
+      {(isSelected || zoom >= LABEL_ZOOM) && <Text
         text={fixture.name}
-        fontSize={13 / zoom}
+        fontSize={15 / zoom}
         fontFamily={T.font}
-        fontStyle={isSelected ? '600' : '500'}
+        fontStyle="600"
         fill={isSelected ? '#ffffff' : T.textSub}
         shadowColor="#000000"
         shadowBlur={4}
         shadowOpacity={0.9}
         align="center"
-        width={120 / zoom}
-        offsetX={60 / zoom}
-        y={R_OUTER + 7}
+        width={130 / zoom}
+        offsetX={65 / zoom}
+        y={r + 7 / zoom}
         listening={false}
-      />
+      />}
     </Group>
   );
 }

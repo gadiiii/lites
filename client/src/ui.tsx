@@ -40,10 +40,10 @@ export function Btn({ variant = 'ghost', size = 'md', style, ...rest }: BtnProps
       : variant === 'danger'  ? T.danger
       : T.textSub,
     fontFamily: T.font,
-    fontSize: size === 'sm' ? 12 : 13,
+    fontSize: size === 'sm' ? 13 : 14,
     fontWeight: 600,
 
-    padding: size === 'sm' ? '3px 8px' : '5px 12px',
+    padding: size === 'sm' ? '5px 10px' : '8px 14px',
     cursor: 'pointer',
     flexShrink: 0,
     transition: 'border-color 0.1s, color 0.1s, background 0.1s',
@@ -69,7 +69,7 @@ export function Input({ hasError, style, ...rest }: InputProps) {
         borderRadius: T.radiusSm,
         color: T.text,
         fontFamily: T.font,
-        fontSize: 13,
+        fontSize: 14,
         padding: '5px 9px',
         outline: 'none',
         ...style,
@@ -92,7 +92,7 @@ export function Select({ style, children, ...rest }: SelectProps) {
         borderRadius: T.radiusSm,
         color: T.text,
         fontFamily: T.font,
-        fontSize: 13,
+        fontSize: 14,
         padding: '5px 8px',
         outline: 'none',
         cursor: 'pointer',
@@ -119,7 +119,7 @@ export function Label({ as: Tag = 'span', style, ...rest }: LabelProps) {
       style={{
         display: 'block',
         fontFamily: T.font,
-        fontSize: 12,
+        fontSize: 13,
         fontWeight: 600,
 
         color: T.dim,
@@ -151,7 +151,7 @@ export function Badge({ variant = 'default', style, ...rest }: BadgeProps) {
     <span
       style={{
         fontFamily: T.font,
-        fontSize: 12,
+        fontSize: 13,
         fontWeight: 600,
         padding: '2px 7px',
         borderRadius: T.radiusSm,
@@ -214,7 +214,7 @@ export function Section({ title, toolbar, children, style, headerStyle }: Sectio
         <span
           style={{
             fontFamily: T.font,
-            fontSize: 12,
+            fontSize: 13,
             fontWeight: 600,
 
             color: T.dim,
@@ -273,7 +273,7 @@ export function SubTabBar<Id extends string>({
               borderBottom: isActive ? `2px solid ${T.text}` : '2px solid transparent',
               color: isActive ? T.text : T.muted,
               fontFamily: T.font,
-              fontSize: 12,
+              fontSize: 13,
               fontWeight: isActive ? 600 : 400,
 
               cursor: 'pointer',
@@ -317,12 +317,12 @@ export function EmptyState({ message, detail, style }: EmptyStateProps) {
         ...style,
       }}
     >
-      <span style={{ fontFamily: T.font, fontSize: 13, color: T.dim }}>{message}</span>
+      <span style={{ fontFamily: T.font, fontSize: 14, color: T.dim }}>{message}</span>
       {detail && (
         <span
           style={{
             fontFamily: T.font,
-            fontSize: 12,
+            fontSize: 13,
             color: T.dim,
             lineHeight: 1.5,
             textAlign: 'center',

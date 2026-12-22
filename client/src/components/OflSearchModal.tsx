@@ -129,7 +129,7 @@ export default function OflSearchModal({ onImport, onClose }: Props) {
         <div style={{ padding: '16px 20px', borderBottom: `1px solid ${T.border}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div>
             <div style={{ fontWeight: 600, fontSize: 14, color: T.text }}>Import from Open Fixture Library</div>
-            <div style={{ fontSize: 12, color: T.dim, marginTop: 2 }}>Search 7,000+ fixture profiles</div>
+            <div style={{ fontSize: 13, color: T.dim, marginTop: 2 }}>Search 7,000+ fixture profiles</div>
           </div>
           <button onClick={onClose} style={{ background: 'none', border: 'none', color: T.muted, cursor: 'pointer', fontSize: 18, lineHeight: 1 }}>✕</button>
         </div>
@@ -153,7 +153,7 @@ export default function OflSearchModal({ onImport, onClose }: Props) {
               borderRadius: T.radiusSm,
               color: T.onLight,
               fontFamily: T.font,
-              fontSize: 13,
+              fontSize: 14,
               fontWeight: 600,
               padding: '0 16px',
               cursor: loading ? 'not-allowed' : 'pointer',
@@ -167,15 +167,15 @@ export default function OflSearchModal({ onImport, onClose }: Props) {
         {/* Results */}
         <div style={{ flex: 1, overflowY: 'auto' }}>
           {error && (
-            <div style={{ padding: '16px 20px', color: T.danger, fontSize: 13 }}>{error}</div>
+            <div style={{ padding: '16px 20px', color: T.danger, fontSize: 14 }}>{error}</div>
           )}
           {!loading && !error && results.length === 0 && query && (
-            <div style={{ padding: '24px 20px', color: T.dim, textAlign: 'center', fontSize: 13 }}>
+            <div style={{ padding: '24px 20px', color: T.dim, textAlign: 'center', fontSize: 14 }}>
               No results. Try a different search term.
             </div>
           )}
           {!loading && !error && results.length === 0 && !query && (
-            <div style={{ padding: '24px 20px', color: T.dim, textAlign: 'center', fontSize: 13 }}>
+            <div style={{ padding: '24px 20px', color: T.dim, textAlign: 'center', fontSize: 14 }}>
               Type a fixture name or manufacturer and press Search.
             </div>
           )}
@@ -191,11 +191,11 @@ export default function OflSearchModal({ onImport, onClose }: Props) {
                 <div style={{ fontSize: 14, color: T.text, fontWeight: 500 }}>
                   {r.manufacturer} {r.name}
                 </div>
-                <div style={{ fontSize: 12, color: T.dim, fontFamily: T.font, marginTop: 2 }}>
+                <div style={{ fontSize: 13, color: T.dim, fontFamily: T.font, marginTop: 2 }}>
                   {r.channelCount} channels, {r.key}
                 </div>
                 {importError[r.key] && (
-                  <div style={{ fontSize: 12, color: T.danger, marginTop: 2 }}>{importError[r.key]}</div>
+                  <div style={{ fontSize: 13, color: T.danger, marginTop: 2 }}>{importError[r.key]}</div>
                 )}
               </div>
               <button
@@ -207,7 +207,7 @@ export default function OflSearchModal({ onImport, onClose }: Props) {
                   borderRadius: T.radiusSm,
                   color: importing === r.key ? T.muted : T.onLight,
                   fontFamily: T.font,
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: 600,
                   padding: '5px 14px',
                   cursor: importing === r.key ? 'not-allowed' : 'pointer',

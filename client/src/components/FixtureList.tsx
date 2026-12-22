@@ -1,6 +1,6 @@
 /**
  * FixtureList.tsx
- * Right sidebar — lists all patched fixtures with current colour swatch,
+ * Panel over the stage — lists all patched fixtures with current colour swatch,
  * dimmer %, and address badge. Click to select.
  */
 import React from 'react';
@@ -8,27 +8,23 @@ import { T } from '../theme.js';
 import { fixtureLight, rgb } from '../light.js';
 import { Label, Btn } from '../ui.js';
 import { useShowStore } from '../store/useShowStore.js';
-import type { useWebSocket } from '../ws/useWebSocket.js';
 import { useCallback, useMemo } from 'react';
-import { useViewportClass, useCoarsePointer } from '../useViewport.js';
+import { GripVertical } from 'lucide-react';
+import { useCoarsePointer } from '../useViewport.js';
 
 interface Props {
-  ws: ReturnType<typeof useWebSocket>;
-  /** Render as a slide-over drawer (phones/tablets) with a close button */
-  drawer?: boolean;
-  onClose?: () => void;
+  onClose: () => void;
+  /** Distance from the top of the stage, below any floating bar */
+  top: number;
 }
 
-export default function FixtureList({ ws: _ws, drawer = false, onClose }: Props) {
+export default function FixtureList({ onClose, top }: Props) {
   const coarse = useCoarsePointer();
   const fixtures = useShowStore((s) => s.fixtures);
   const profiles = useShowStore((s) => s.profiles);
-  const groups = useShowStore((s) => s.groups);
   const selectedIds = useShowStore((s) => s.selectedFixtureIds);
-  const selectedGroupId = useShowStore((s) => s.selectedGroupId);
   const setSelected = useShowStore((s) => s.setSelectedFixture);
   const toggleSelected = useShowStore((s) => s.toggleFixtureSelection);
-  const selectGroup = useShowStore((s) => s.selectGroup);
   const blackout = useShowStore((s) => s.blackout);
 
   // Stable across renders so memoised rows don't re-render on selection churn
@@ -42,25 +38,18 @@ export default function FixtureList({ ws: _ws, drawer = false, onClose }: Props)
     }
   }, [toggleSelected, setSelected, coarse]);
 
-  const sortedGroups = useMemo(() => Object.values(groups).sort((a, b) => a.name.localeCompare(b.name)), [groups]);
-
   const ids = useMemo(() => Object.keys(fixtures), [fixtures]);
-  const vp = useViewportClass();
-  const width = drawer ? 'min(320px, 86vw)' : vp === 'wide' ? T.sidebarW : 190;
   const rowPad = coarse ? 12 : 8;
 
   return (
     <aside
       style={{
-        width,
-        minWidth: width,
+        position: 'absolute', left: 12, top: top + 4, bottom: 12, zIndex: 7,
+        width: 'min(320px, calc(100% - 24px))',
         background: T.surface,
-        borderLeft: `1px solid ${T.border}`,
-        ...(drawer ? {
-          position: 'absolute', top: 0, right: 0, bottom: 0, zIndex: 30,
-          boxShadow: T.shadow.lg,
-          animation: 'lites-drawer-in 160ms ease-out',
-        } as React.CSSProperties : {}),
+        border: `1px solid ${T.border}`,
+        borderRadius: 20,
+        boxShadow: T.shadow.lg,
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
@@ -69,48 +58,18 @@ export default function FixtureList({ ws: _ws, drawer = false, onClose }: Props)
       {/* Header */}
       <div
         style={{
-          padding: '10px 14px 8px',
+          padding: '14px 14px 12px',
           borderBottom: `1px solid ${T.border}`,
           flexShrink: 0,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <Label style={{ marginBottom: 0, flex: 1 }}>Fixtures</Label>
-          {drawer && (
-            <>
-              <Btn size="sm" onClick={() => useShowStore.getState().setSelectedFixtures(ids)}>All</Btn>
-              <Btn size="sm" onClick={() => setSelected(null)}>None</Btn>
-              <Btn size="sm" onClick={onClose} aria-label="Close fixtures">✕</Btn>
-            </>
-          )}
+          <strong style={{ flex: 1, fontSize: 18 }}>Fixtures</strong>
+          <Btn size="sm" onClick={() => setSelected(null)}>Select none</Btn>
+          <Btn size="sm" onClick={onClose}>Close</Btn>
         </div>
-        {coarse && <div style={{ fontFamily: T.font, fontSize: 12, color: T.dim, marginTop: 4 }}>Tap to add or remove</div>}
+        <div style={{ fontFamily: T.font, fontSize: 14, color: T.dim, marginTop: 4 }}>{coarse ? 'Tap lights to add or remove them' : 'Shift-click to pick several. Drag onto the stage to place.'}</div>
       </div>
-
-      {/* Groups */}
-      {sortedGroups.length > 0 && (
-        <div style={{ borderBottom: `1px solid ${T.border}`, flexShrink: 0 }}>
-          <Label style={{ padding: '4px 14px 2px', marginBottom: 0 }}>Groups</Label>
-          {sortedGroups.map((g) => (
-            <div
-              key={g.id}
-              onClick={() => selectGroup(selectedGroupId === g.id ? null : g.id)}
-              style={{
-                padding: `${coarse ? 11 : 5}px 14px`,
-                cursor: 'pointer',
-                borderLeft: `2px solid ${selectedGroupId === g.id ? T.select : 'transparent'}`,
-                background: selectedGroupId === g.id ? T.selectDim : 'transparent',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-              }}
-            >
-              <span style={{ fontSize: 13, color: selectedGroupId === g.id ? T.text : T.muted }}>{g.name}</span>
-              <span style={{ fontFamily: T.font, fontSize: 12, color: T.dim }}>{g.fixtureIds.length}</span>
-            </div>
-          ))}
-        </div>
-      )}
 
       {/* Fixture rows */}
       <div style={{ flex: 1, overflowY: 'auto' }}>
@@ -119,7 +78,7 @@ export default function FixtureList({ ws: _ws, drawer = false, onClose }: Props)
             style={{
               padding: '20px 14px',
               fontFamily: T.font,
-              fontSize: 12,
+              fontSize: 13,
               color: T.dim,
               textAlign: 'center',
             }}
@@ -185,7 +144,6 @@ const FixtureRow = React.memo(function FixtureRow({ fixtureId, selected, blackou
         gap: 10,
         padding: `${pad}px 14px`,
         cursor: 'grab',
-        borderLeft: `2px solid ${selected ? T.select : 'transparent'}`,
         background: selected ? T.selectDim : 'transparent',
         transition: 'background 0.1s',
       }}
@@ -193,8 +151,8 @@ const FixtureRow = React.memo(function FixtureRow({ fixtureId, selected, blackou
       {/* Drag handle */}
       <span
         title="Drag to position on stage"
-        style={{ color: T.dim, fontSize: 12, flexShrink: 0, lineHeight: 1, userSelect: 'none' }}
-      >⠿</span>
+        style={{ color: T.dim, fontSize: 13, flexShrink: 0, lineHeight: 1, userSelect: 'none' }}
+      ><GripVertical size={16} aria-hidden /></span>
       {/* Colour swatch */}
       <div
         style={{
@@ -211,7 +169,7 @@ const FixtureRow = React.memo(function FixtureRow({ fixtureId, selected, blackou
       <span
         style={{
           fontFamily: T.font,
-          fontSize: 14,
+          fontSize: 16,
           color: selected ? T.text : T.textSub,
           flex: 1,
           overflow: 'hidden',
@@ -227,7 +185,7 @@ const FixtureRow = React.memo(function FixtureRow({ fixtureId, selected, blackou
         <span
           style={{
             fontFamily: T.font,
-            fontSize: 12,
+            fontSize: 13,
             color: blackout ? T.dim : (p.dimmer > 0 ? T.muted : T.dim),
           }}
         >
@@ -236,7 +194,7 @@ const FixtureRow = React.memo(function FixtureRow({ fixtureId, selected, blackou
         <span
           style={{
             fontFamily: T.font,
-            fontSize: 12,
+            fontSize: 13,
             color: T.dim,
           }}
         >

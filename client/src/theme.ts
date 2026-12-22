@@ -1,56 +1,57 @@
 /**
  * Design tokens.
  *
- * The stage is the only thing that gives off light. The console around it is
- * the blue of backstage running lights, and color carries one meaning each:
+ * The stage is the only thing that gives off light, so the console around it
+ * is black and neutral gray. Color carries one meaning each:
  *   lamp   — on, live, or how bright
- *   select — picked by you
- *   action — the one button that moves things forward
  *   danger — blackout and destructive actions
+ * White means "picked" or "the one button that moves things forward".
+ *
+ * Inline styles read `T`; CSS modules read the same values as custom
+ * properties (`--surface`, `--danger`, …), set once by applyTheme().
  */
 export const T = {
   // Surfaces
   stage:    '#000000',
-  bg:       '#0d1730',
-  panel:    '#121d3a',   // inset area, darker than a surface
-  surface:  '#162345',
-  surface2: '#1f2f58',
-  surface3: '#2a3d6e',
+  bg:       '#0b0b0b',
+  panel:    '#101010',   // inset area, darker than a surface
+  surface:  '#161616',
+  surface2: '#242424',
+  surface3: '#303030',
 
   // Borders
-  border:   '#263864',
-  border2:  '#42588c',
+  border:   '#2c2c2c',
+  border2:  '#4d4d4d',
 
   // Meaning
   accent:    '#ffcb75',  // lamp
-  select:    '#8fabe6',
-  selectDim: '#35508f',
-  action:    '#dce4f2',
-  onLight:   '#0d1730',  // text on lamp or action
-  danger:    '#ff5a4f',
-  dangerDim: '#5a2331',
+  select:    '#ffffff',
+  selectDim: '#3b3b3b',
+  action:    '#ffffff',
+  onLight:   '#000000',  // text on lamp or action
+  danger:    '#ff8a80',  // danger text and outlines
+  dangerBg:  '#cf2e26',  // blackout on; white text
+  dangerDim: '#3a1a19',
   success:   '#7fd1a0',
 
   // Text
-  text:     '#eef1f6',
-  textSub:  '#cdd6e6',
-  muted:    '#a9b8d8',   // ~7:1 on surface
-  dim:      '#8c9dc2',   // ~5:1 on surface
-  faint:    '#3a4c7a',   // decorative only, never text
+  text:     '#f7f7f7',
+  textSub:  '#dcdcdc',
+  muted:    '#bababa',   // ~9:1 on surface
+  dim:      '#a0a0a0',   // ~7:1 on surface
+  faint:    '#4a4a4a',   // decorative only, never text
 
-  // Archivo has a width axis: set fontStretch '62%'–'125%' for tight labels
-  font:     '"Archivo Variable",system-ui,sans-serif',
+  // Instrument Sans has a width axis: fontStretch '75%'–'100%' for tight labels
+  font:     '"Instrument Sans Variable",system-ui,sans-serif',
 
   // Shape
-  radius:   8,
-  radiusSm: 5,
+  radius:   14,
+  radiusSm: 8,
 
   // Layout
-  topBarH:    48,
-  sidebarW:   240,
-  bottomPanH: 232,
-  navH:       40,
-  subNavH:    40,
+  topBarH:    76,
+  railW:      92,
+  subNavH:    48,
 
   // Spacing scale (multiples of 4px)
   sp: { 0:0, 1:4, 2:8, 3:12, 4:16, 5:20, 6:24, 8:32, 10:40, 12:48 } as const,
@@ -63,3 +64,10 @@ export const T = {
   } as const,
 
 } as const;
+
+/** Expose the flat tokens as CSS custom properties for stylesheets. */
+export function applyTheme(): void {
+  for (const [name, value] of Object.entries(T)) {
+    if (typeof value === 'string') document.documentElement.style.setProperty(`--${name}`, value);
+  }
+}

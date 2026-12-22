@@ -1,124 +1,48 @@
 import React from 'react';
-import { T } from '../theme.js';
+import { Ellipsis, LayoutGrid, ListVideo, SlidersHorizontal, Smartphone, Sun, type LucideIcon } from 'lucide-react';
+import { useShowStore } from '../store/useShowStore.js';
+import type { useWebSocket } from '../ws/useWebSocket.js';
+import MoreMenu from './MoreMenu.js';
+import css from './shell.module.css';
 
 export type View = 'live' | 'presets' | 'show' | 'settings' | 'performer';
 
-interface NavTabsProps {
+const TABS: { id: View; label: string; Icon: LucideIcon }[] = [
+  { id: 'live',      label: 'Live',      Icon: Sun },
+  { id: 'presets',   label: 'Presets',   Icon: LayoutGrid },
+  { id: 'show',      label: 'Show',      Icon: ListVideo },
+  { id: 'performer', label: 'Performer', Icon: Smartphone },
+  { id: 'settings',  label: 'Setup',     Icon: SlidersHorizontal },
+];
+
+interface Props {
+  ws: ReturnType<typeof useWebSocket>;
   activeView: View;
   onNavigate: (view: View) => void;
-  /** Phone/tablet: icon tab bar pinned to the bottom edge */
+  /** Phones and upright tablets: a tab bar along the bottom edge */
   bottom?: boolean;
 }
 
-// 24×24 stroke icons
-const ICONS: Record<View, React.ReactNode> = {
-  live: (<><circle cx="12" cy="12" r="3.5" /><circle cx="12" cy="12" r="8.5" /></>),
-  presets: (<><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></>),
-  show: (<><path d="M5 6h14M5 12h9M5 18h6" /><path d="M16 15l4 3-4 3z" /></>),
-  settings: (<><circle cx="12" cy="12" r="3" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" /></>),
-  performer: (<><rect x="7" y="2.5" width="10" height="19" rx="2" /><path d="M11 18.5h2" /></>),
-};
+export default function NavTabs({ ws, activeView, onNavigate, bottom = false }: Props) {
+  const connected = useShowStore((s) => s.connected);
+  const tabs = TABS.map(({ id, label, Icon }) => (
+    <button key={id} className={css.tab} aria-current={id === activeView ? 'page' : undefined} onClick={() => onNavigate(id)}>
+      <Icon size={22} strokeWidth={1.9} aria-hidden />
+      {label}
+    </button>
+  ));
 
-function BottomTabs({ activeView, onNavigate }: Omit<NavTabsProps, 'bottom'>) {
+  if (bottom) return <nav aria-label="Views" className={css.bottom}>{tabs}</nav>;
   return (
-    <nav
-      aria-label="Views"
-      style={{
-        display: 'flex',
-        background: T.surface,
-        borderTop: `1px solid ${T.border}`,
-        paddingBottom: 'env(safe-area-inset-bottom)',
-        flexShrink: 0,
-      }}
-    >
-      {TABS.map((tab) => {
-        const active = tab.id === activeView;
-        return (
-          <button
-            key={tab.id}
-            onClick={() => onNavigate(tab.id)}
-            aria-current={active ? 'page' : undefined}
-            style={{
-              flex: 1,
-              height: 58,
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 3,
-              background: 'none',
-              border: 'none',
-              color: active ? T.text : T.muted,
-              fontFamily: T.font,
-              fontSize: 12,
-              fontWeight: active ? 600 : 500,
-              cursor: 'pointer',
-            }}
-          >
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              {ICONS[tab.id]}
-            </svg>
-            {tab.label}
-          </button>
-        );
-      })}
+    <nav aria-label="Views" className={css.rail}>
+      <div className={css.logo} title={connected ? 'Connected' : 'Reconnecting…'}>
+        lites<span className={`${css.dot} ${connected ? '' : css.dotOff}`} />
+      </div>
+      {tabs}
+      <div className={css.spacer} />
+      <MoreMenu ws={ws} side="right">
+        <button className={css.tab}><Ellipsis size={22} aria-hidden />More</button>
+      </MoreMenu>
     </nav>
-  );
-}
-
-const TABS: { id: View; label: string }[] = [
-  { id: 'live',      label: 'Live'      },
-  { id: 'presets',   label: 'Presets'   },
-  { id: 'show',      label: 'Show'      },
-  { id: 'settings',  label: 'Settings'  },
-  { id: 'performer', label: 'Performer' },
-];
-
-export default function NavTabs({ activeView, onNavigate, bottom = false }: NavTabsProps) {
-  if (bottom) return <BottomTabs activeView={activeView} onNavigate={onNavigate} />;
-  return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'row',
-        alignItems: 'stretch',
-        height: T.navH,
-        background: T.surface,
-        borderBottom: `1px solid ${T.border}`,
-        flexShrink: 0,
-        paddingLeft: 8,
-        gap: 0,
-        overflowX: 'auto',
-        scrollbarWidth: 'none',
-      }}
-    >
-      {TABS.map((tab) => {
-        const active = tab.id === activeView;
-        return (
-          <button
-            key={tab.id}
-            onClick={() => onNavigate(tab.id)}
-            style={{
-              background: 'none',
-              border: 'none',
-              borderBottom: active ? `2px solid ${T.text}` : '2px solid transparent',
-              color: active ? T.text : T.muted,
-              fontFamily: T.font,
-              fontSize: 15,
-              fontWeight: active ? 600 : 500,
-              cursor: 'pointer',
-              padding: '0 16px',
-              height: '100%',
-              flexShrink: 0,
-              whiteSpace: 'nowrap',
-
-              transition: 'color 0.15s, border-color 0.15s',
-            }}
-          >
-            {tab.label}
-          </button>
-        );
-      })}
-    </div>
   );
 }

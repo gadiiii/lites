@@ -145,11 +145,11 @@ function EffectInstanceRow({ ws, instance, template, open, onOpen }: {
         >
           <span style={{ flex: 1, minWidth: 0 }}>
             <span style={{ display: 'block', fontSize: 14, fontWeight: 600, color: active ? T.text : T.muted }}>{name}</span>
-            <span style={{ display: 'block', fontSize: 13, color: T.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <span style={{ display: 'block', fontSize: 14, color: T.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {active ? '' : 'Paused. '}{speed}, {names.length > 2 ? `${names.length} fixtures` : names.join(', ')}
             </span>
           </span>
-          <span aria-hidden style={{ color: T.muted, fontSize: 13, transform: open ? 'rotate(90deg)' : undefined }}>▶</span>
+          <span aria-hidden style={{ color: T.muted, fontSize: 14, transform: open ? 'rotate(90deg)' : undefined }}>▶</span>
         </button>
       </div>
       {open && template && (
@@ -249,7 +249,7 @@ export default function EffectsPage({ ws }: Props) {
     >
       <SectionHead>
         <h2 style={headText}>In this show</h2>
-        <span style={{ fontSize: 13, color: T.muted }}>{instances.length > 0 && `${running.length} running`}</span>
+        <span style={{ fontSize: 14, color: T.muted }}>{instances.length > 0 && `${running.length} running`}</span>
         {running.length > 1 && (
           <Btn
             onClick={() => running.forEach((i) => ws.send({ type: 'toggleEffect', instanceId: i.id, active: false }))}
@@ -304,7 +304,7 @@ export default function EffectsPage({ ws }: Props) {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <EffectIcon template={f.variants[0].tmpl} />
                 <span style={{ fontSize: 14, color: T.text, fontWeight: 600, flex: 1, minWidth: 0 }}>{f.family}</span>
-                {!f.variants[0].tmpl.kind && <span style={{ fontSize: 12, color: T.muted }}>{f.variants[0].tmpl.param}</span>}
+                {!f.variants[0].tmpl.kind && <span style={{ fontSize: 13, color: T.muted }}>{f.variants[0].tmpl.param}</span>}
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {f.variants.map(({ tmpl, label }) => (

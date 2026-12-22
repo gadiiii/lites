@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { T } from '../theme.js';
 import { Btn, Input, Select, EmptyState } from '../ui.js';
+import { confirmAction } from './ConfirmDialog.js';
 import { useShowStore } from '../store/useShowStore.js';
 import type { Cuelist, Cue, FollowMode } from '../types.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
@@ -40,7 +41,7 @@ function CueEditor({
     borderRadius: T.radiusSm,
     color: T.text,
     fontFamily: T.font,
-    fontSize: 13,
+    fontSize: 14,
     padding: '4px 8px',
     outline: 'none',
   };
@@ -49,15 +50,15 @@ function CueEditor({
     <div style={{ background: T.surface2, padding: '10px 12px', borderBottom: `1px solid ${T.border}` }}>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
         <div>
-          <div style={{ fontSize: 12, color: T.dim, fontFamily: T.font, marginBottom: 3 }}>Label</div>
+          <div style={{ fontSize: 13, color: T.dim, fontFamily: T.font, marginBottom: 3 }}>Label</div>
           <Input value={label} onChange={(e) => setLabel(e.target.value)} style={{ width: 160 }} />
         </div>
         <div>
-          <div style={{ fontSize: 12, color: T.dim, fontFamily: T.font, marginBottom: 3 }}>Fade in (s)</div>
+          <div style={{ fontSize: 13, color: T.dim, fontFamily: T.font, marginBottom: 3 }}>Fade in (s)</div>
           <Input type="number" min={0} max={60} step={0.1} value={fadeIn} onChange={(e) => setFadeIn(Number(e.target.value))} style={{ width: 60 }} />
         </div>
         <div>
-          <div style={{ fontSize: 12, color: T.dim, fontFamily: T.font, marginBottom: 3 }}>Follow</div>
+          <div style={{ fontSize: 13, color: T.dim, fontFamily: T.font, marginBottom: 3 }}>Follow</div>
           <Select value={followMode} onChange={(e) => setFollowMode(e.target.value as FollowMode)} style={{ width: 90 }}>
             <option value="manual">Manual</option>
             <option value="follow">Follow</option>
@@ -66,7 +67,7 @@ function CueEditor({
         </div>
         {(followMode === 'follow' || followMode === 'auto') && (
           <div>
-            <div style={{ fontSize: 12, color: T.dim, fontFamily: T.font, marginBottom: 3 }}>After (s)</div>
+            <div style={{ fontSize: 13, color: T.dim, fontFamily: T.font, marginBottom: 3 }}>After (s)</div>
             <Input type="number" min={0} step={0.5} value={followTime} onChange={(e) => setFollowTime(Number(e.target.value))} style={{ width: 60 }} />
           </div>
         )}
@@ -106,8 +107,8 @@ export default function CuelistsPage({ ws }: Props) {
     setAddingCuelist(false);
   };
 
-  const handleDeleteCuelist = (id: string) => {
-    if (confirm(`Delete cuelist "${cuelists[id]?.name}"?`)) {
+  const handleDeleteCuelist = async (id: string) => {
+    if (await confirmAction({ title: `Delete ${cuelists[id]?.name}?`, body: 'All of its cues are deleted too.', action: 'Delete cuelist', danger: true })) {
       if (selectedId === id) setSelectedId(null);
       ws.send({ type: 'deleteCuelist', cuelistId: id });
     }
@@ -162,7 +163,7 @@ export default function CuelistsPage({ ws }: Props) {
           alignItems: 'center',
           justifyContent: 'space-between',
         }}>
-          <span style={{ fontFamily: T.font, fontSize: 12, color: T.muted, }}>
+          <span style={{ fontFamily: T.font, fontSize: 13, color: T.muted, }}>
             Cuelists
           </span>
           <Btn variant="primary" size="sm" onClick={() => setAddingCuelist(true)}>+ New</Btn>
@@ -200,8 +201,8 @@ export default function CuelistsPage({ ws }: Props) {
                 }}
               >
                 <div>
-                  <div style={{ fontSize: 13, color: T.text, fontWeight: isActive ? 500 : 400 }}>{cl.name}</div>
-                  <div style={{ fontSize: 12, color: T.dim, fontFamily: T.font, marginTop: 1 }}>
+                  <div style={{ fontSize: 14, color: T.text, fontWeight: isActive ? 500 : 400 }}>{cl.name}</div>
+                  <div style={{ fontSize: 13, color: T.dim, fontFamily: T.font, marginTop: 1 }}>
                     {cl.cues.length} cue{cl.cues.length !== 1 ? 's' : ''}
                     {pb?.playing && <span style={{ color: T.accent, marginLeft: 6 }}>▶</span>}
                   </div>
@@ -243,13 +244,13 @@ export default function CuelistsPage({ ws }: Props) {
               </span>
               {!phone && (
                 <>
-                  <Btn onClick={back} aria-label="Previous cue" style={transport}>Back</Btn>
+                  <Btn onClick={back} aria-label="Previous cue" style={transport}>Previous</Btn>
                   <Btn variant="primary" onClick={go} style={{ ...transport, minWidth: 96 }}>Go</Btn>
                   <Btn onClick={stop} aria-label="Stop the fade" style={transport}>Stop</Btn>
                 </>
               )}
               {playback?.playing && (
-                <span style={{ color: T.accent, fontFamily: T.font, fontSize: 12, marginLeft: 8 }}>
+                <span style={{ color: T.accent, fontFamily: T.font, fontSize: 13, marginLeft: 8 }}>
                   Fading…
                 </span>
               )}
@@ -262,7 +263,7 @@ export default function CuelistsPage({ ws }: Props) {
                     borderRadius: T.radiusSm,
                     color: recordingCue ? T.onLight : T.textSub,
                     fontFamily: T.font,
-                    fontSize: 13,
+                    fontSize: 14,
                     padding: '5px 14px',
                     cursor: 'pointer',
                   }}
@@ -284,19 +285,19 @@ export default function CuelistsPage({ ws }: Props) {
             {/* Cue table */}
             <div style={{ flex: 1, overflowY: 'auto' }}>
               {selected.cues.length === 0 ? (
-                <div style={{ padding: 32, textAlign: 'center', color: T.dim, fontSize: 13 }}>
+                <div style={{ padding: 32, textAlign: 'center', color: T.dim, fontSize: 14 }}>
                   No cues yet. Set your fixture states and click "+ Record cue".
                 </div>
               ) : (
                 <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                   <thead>
                     <tr style={{ background: T.surface }}>
-                      <th style={{ padding: '6px 12px', textAlign: 'left', fontSize: 12, fontFamily: T.font, color: T.dim, borderBottom: `1px solid ${T.border}`, width: 48 }}>#</th>
-                      <th style={{ padding: '6px 12px', textAlign: 'left', fontSize: 12, fontFamily: T.font, color: T.dim, borderBottom: `1px solid ${T.border}` }}>Label</th>
-                      <th style={{ padding: '6px 12px', textAlign: 'left', fontSize: 12, fontFamily: T.font, color: T.dim, borderBottom: `1px solid ${T.border}`, width: 80 }}>Fade in</th>
-                      {!phone && <th style={{ padding: '6px 12px', textAlign: 'left', fontSize: 12, fontFamily: T.font, color: T.dim, borderBottom: `1px solid ${T.border}`, width: 80 }}>Follow</th>}
-                      {!phone && <th style={{ padding: '6px 12px', textAlign: 'left', fontSize: 12, fontFamily: T.font, color: T.dim, borderBottom: `1px solid ${T.border}`, width: 60 }}>Colors</th>}
-                      <th style={{ padding: '6px 12px', textAlign: 'right', fontSize: 12, fontFamily: T.font, color: T.dim, borderBottom: `1px solid ${T.border}`, width: 120 }}>Actions</th>
+                      <th style={{ padding: '6px 12px', textAlign: 'left', fontSize: 13, fontFamily: T.font, color: T.dim, borderBottom: `1px solid ${T.border}`, width: 48 }}>#</th>
+                      <th style={{ padding: '6px 12px', textAlign: 'left', fontSize: 13, fontFamily: T.font, color: T.dim, borderBottom: `1px solid ${T.border}` }}>Label</th>
+                      <th style={{ padding: '6px 12px', textAlign: 'left', fontSize: 13, fontFamily: T.font, color: T.dim, borderBottom: `1px solid ${T.border}`, width: 80 }}>Fade in</th>
+                      {!phone && <th style={{ padding: '6px 12px', textAlign: 'left', fontSize: 13, fontFamily: T.font, color: T.dim, borderBottom: `1px solid ${T.border}`, width: 80 }}>Follow</th>}
+                      {!phone && <th style={{ padding: '6px 12px', textAlign: 'left', fontSize: 13, fontFamily: T.font, color: T.dim, borderBottom: `1px solid ${T.border}`, width: 60 }}>Colors</th>}
+                      <th style={{ padding: '6px 12px', textAlign: 'right', fontSize: 13, fontFamily: T.font, color: T.dim, borderBottom: `1px solid ${T.border}`, width: 120 }}>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -329,20 +330,20 @@ export default function CuelistsPage({ ws }: Props) {
                           onClick={() => ws.send({ type: 'jumpToCue', cuelistId: selectedId!, cueId: cue.id })}
                           onDoubleClick={(e) => { e.stopPropagation(); setEditingCueId(cue.id); setRecordingCue(false); }}
                         >
-                          <td style={{ padding: '8px 12px', fontFamily: T.font, fontSize: 12, color: isActive ? T.accent : T.dim }}>
+                          <td style={{ padding: '8px 12px', fontFamily: T.font, fontSize: 13, color: isActive ? T.accent : T.dim }}>
                             {cue.number}
                           </td>
                           <td style={{ padding: '8px 12px', fontSize: 14, color: isActive ? T.text : T.text, fontWeight: isActive ? 500 : 400 }}>
                             {cue.label}
                             {phone && cue.followMode !== 'manual' && (
-                              <div style={{ fontSize: 12, fontWeight: 400, color: T.muted }}>{cue.followMode} {cue.followTime ?? 2}s</div>
+                              <div style={{ fontSize: 13, fontWeight: 400, color: T.muted }}>{cue.followMode} {cue.followTime ?? 2}s</div>
                             )}
                           </td>
-                          <td style={{ padding: '8px 12px', fontFamily: T.font, fontSize: 12, color: T.muted }}>
+                          <td style={{ padding: '8px 12px', fontFamily: T.font, fontSize: 13, color: T.muted }}>
                             {cue.fadeIn}s
                           </td>
                           {!phone && (<>
-                          <td style={{ padding: '8px 12px', fontFamily: T.font, fontSize: 12, color: T.dim }}>
+                          <td style={{ padding: '8px 12px', fontFamily: T.font, fontSize: 13, color: T.dim }}>
                             {cue.followMode === 'manual' ? '–' : `${cue.followMode} ${cue.followTime ?? 2}s`}
                           </td>
                           <td style={{ padding: '8px 12px' }}>
@@ -361,13 +362,13 @@ export default function CuelistsPage({ ws }: Props) {
                             <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end' }} onClick={(e) => e.stopPropagation()}>
                               <button
                                 onClick={() => { setEditingCueId(cue.id); setRecordingCue(false); }}
-                                style={{ background: 'none', border: `1px solid ${T.border}`, borderRadius: T.radiusSm, color: T.muted, fontFamily: T.font, fontSize: 12, padding: '2px 7px', cursor: 'pointer' }}
+                                style={{ background: 'none', border: `1px solid ${T.border}`, borderRadius: T.radiusSm, color: T.muted, fontFamily: T.font, fontSize: 13, padding: '2px 7px', cursor: 'pointer' }}
                               >
                                 Edit
                               </button>
                               <button
                                 onClick={() => handleDeleteCue(cue.id)}
-                                style={{ background: 'none', border: `1px solid ${T.border}`, borderRadius: T.radiusSm, color: T.danger, fontFamily: T.font, fontSize: 12, padding: '2px 7px', cursor: 'pointer' }}
+                                style={{ background: 'none', border: `1px solid ${T.border}`, borderRadius: T.radiusSm, color: T.danger, fontFamily: T.font, fontSize: 13, padding: '2px 7px', cursor: 'pointer' }}
                               >
                                 Delete
                               </button>
@@ -384,7 +385,7 @@ export default function CuelistsPage({ ws }: Props) {
             {/* Phones: transport in the thumb zone, GO big enough to hit without looking */}
             {phone && (
               <div style={{ display: 'flex', gap: 8, padding: 10, background: T.surface, borderTop: `1px solid ${T.border}`, flexShrink: 0 }}>
-                <Btn onClick={back} aria-label="Previous cue" style={{ height: 72, minWidth: 72, fontSize: 15 }}>Back</Btn>
+                <Btn onClick={back} aria-label="Previous cue" style={{ height: 72, minWidth: 72, fontSize: 15 }}>Previous</Btn>
                 <Btn variant="primary" onClick={go} style={{ height: 72, flex: 1, fontSize: 24, fontStretch: '115%' }}>Go</Btn>
                 <Btn onClick={stop} aria-label="Stop the fade" style={{ height: 72, minWidth: 72, fontSize: 15 }}>Stop</Btn>
               </div>

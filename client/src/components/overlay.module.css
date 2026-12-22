@@ -1,0 +1,31 @@
+/* Menus, popovers and dialogs: rendered in a portal, so the font is set here */
+.menu, .popover, .dialog {
+  font-family: var(--font); color: var(--text); background: var(--surface2);
+  border: 1px solid var(--border2); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6); z-index: 1200;
+}
+.menu { min-width: 200px; padding: 8px; border-radius: 16px; }
+.item {
+  display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; border-radius: 10px;
+  font-size: 16px; font-weight: 500; cursor: pointer; outline: none; user-select: none;
+}
+.item[data-highlighted] { background: var(--selectDim); }
+.item[data-disabled] { color: var(--dim); cursor: default; }
+.item svg { flex-shrink: 0; }
+.danger { color: var(--danger); }
+.separator { height: 1px; margin: 8px; background: var(--border2); }
+.note { padding: 8px 14px; font-size: 14px; color: var(--muted); }
+.popover { width: 260px; padding: 16px; border-radius: 16px; display: flex; flex-direction: column; gap: 12px; }
+.scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65); z-index: 1200; }
+.dialog {
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: min(420px, calc(100vw - 32px)); padding: 24px; border-radius: 20px;
+}
+.title { margin: 0 0 8px; font-size: 20px; font-weight: 700; text-wrap: balance; }
+.body { margin: 0; font-size: 16px; line-height: 1.5; color: var(--textSub); }
+.actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; }
+.btn {
+  min-height: 48px; padding: 0 20px; border: 0; border-radius: 12px; cursor: pointer;
+  background: var(--selectDim); color: var(--text); font: 600 16px var(--font);
+}
+.confirm { background: var(--action); color: var(--onLight); }
+.confirmDanger { background: var(--dangerBg); color: #fff; }

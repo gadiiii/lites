@@ -27,6 +27,8 @@ export function useKeyboardShortcuts(
       // Don't fire when typing in an input/textarea/select
       // (this also preserves native text-field undo for Cmd/Ctrl+Z)
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return;
+      // Space and Escape belong to an open dialog or menu, not to blackout
+      if (e.defaultPrevented || target.closest('[role=dialog],[role=alertdialog],[role=menu]')) return;
 
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
         e.preventDefault();

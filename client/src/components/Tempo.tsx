@@ -4,7 +4,6 @@ import { TEMPO_MAX, TEMPO_MIN } from '@lites/shared';
 import { T } from '../theme.js';
 import { Btn, Input } from '../ui.js';
 import { useShowStore } from '../store/useShowStore.js';
-import { useCoarsePointer } from '../useViewport.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
 
 type Ws = ReturnType<typeof useWebSocket>;
@@ -35,7 +34,6 @@ function BeatDot() {
 /** Taps are sent on press, not release: release timing is sloppy. */
 export function TapButton({ ws, large, showBpm }: { ws: Ws; large?: boolean; showBpm?: boolean }) {
   const bpm = useShowStore((s) => s.tempo.bpm);
-  const coarse = useCoarsePointer();
   const tap = () => ws.send({ type: 'tapTempo' });
   return (
     <button
@@ -46,9 +44,9 @@ export function TapButton({ ws, large, showBpm }: { ws: Ws; large?: boolean; sho
       aria-label={`Tap tempo, now ${fmt(bpm)} BPM`}
       style={{
         display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8, flexShrink: 0,
-        minHeight: large ? 48 : coarse ? 36 : 26, minWidth: large ? 110 : undefined, padding: large ? '0 20px' : '0 10px',
-        border: `1px solid ${large ? T.select : T.border2}`, borderRadius: large ? T.radius : T.radiusSm,
-        background: large ? T.surface3 : 'transparent', color: large ? T.text : T.textSub,
+        minHeight: large ? 48 : 52, minWidth: large ? 110 : undefined, padding: '0 18px',
+        border: 0, borderRadius: large ? T.radius : 26,
+        background: large ? T.surface3 : T.surface2, color: large ? T.text : T.textSub,
         fontFamily: T.font, fontSize: large ? 17 : 13, fontWeight: 600,
         cursor: 'pointer', touchAction: 'manipulation', userSelect: 'none',
       }}
@@ -92,7 +90,7 @@ export function TempoBar({ ws }: { ws: Ws }) {
           onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
           style={{ width: 78, textAlign: 'center', fontFamily: T.font, fontSize: 18, fontWeight: 600, padding: '2px 4px' }}
         />
-        <span style={{ fontSize: 12, color: T.muted }}>BPM</span>
+        <span style={{ fontSize: 13, color: T.muted }}>BPM</span>
       </label>
       <Btn onClick={() => nudge(1)} aria-label="Faster by 1 BPM" style={step}>+</Btn>
       <div style={{ marginLeft: 'auto' }}><TapButton ws={ws} large /></div>
