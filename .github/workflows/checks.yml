@@ -1,0 +1,57 @@
+# Tests every pull request, and main after each merge.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request replaces the run in progress
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  app:
+    name: Server and web app
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  companion:
+    name: Companion module
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            companion-module-lites/package-lock.json
+      # Its tests drive a real lites server
+      - run: npm ci
+      - run: npm run build -w shared
+      - run: npm ci
+        working-directory: companion-module-lites
+      - run: npm run typecheck
+        working-directory: companion-module-lites
+      - run: npm test
+        working-directory: companion-module-lites
+      - run: npm run build
+        working-directory: companion-module-lites
