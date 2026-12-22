@@ -3,6 +3,7 @@ import { useWebSocket } from './ws/useWebSocket.js';
 import TopBar from './components/TopBar.js';
 import NavTabs, { type View } from './components/NavTabs.js';
 import LivePage from './components/LivePage.js';
+import BackupsDialog from './components/BackupsDialog.js';
 import ConfirmHost from './components/ConfirmDialog.js';
 // Secondary views load on first visit — the live view (stage + controls)
 // is all that's needed to start running a show.
@@ -105,6 +106,7 @@ export default function App() {
       {compact && <NavTabs bottom ws={ws} activeView={activeView} onNavigate={setActiveView} />}
 
       <ToastHost />
+      <BackupsDialog ws={ws} />
       <ConfirmHost />
     </div>
   );

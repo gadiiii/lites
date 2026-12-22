@@ -855,6 +855,33 @@ export interface ImportShowMsg {
   data: Partial<ShowState>;
 }
 
+// Backups
+/** Why a backup was taken: `import` and `restore` ones hold the show as it was before that. */
+export type BackupReason = 'auto' | 'start' | 'manual' | 'import' | 'restore' | 'damaged';
+
+export interface ShowBackup {
+  id: string;
+  createdAt: number; // epoch ms
+  reason: BackupReason;
+  fixtures: number;
+  presets: number;
+  cues: number;
+}
+
+/** Answered with a `backups` message, as are the two below. */
+export interface ListBackupsMsg {
+  type: 'listBackups';
+}
+
+export interface CreateBackupMsg {
+  type: 'createBackup';
+}
+
+export interface RestoreBackupMsg {
+  type: 'restoreBackup';
+  backupId: string;
+}
+
 // Undo
 export interface UndoMsg {
   type: 'undo';
@@ -936,6 +963,9 @@ export type ClientMessage =
   | TimelineJumpMsg
   | ExportShowMsg
   | ImportShowMsg
+  | ListBackupsMsg
+  | CreateBackupMsg
+  | RestoreBackupMsg
   | UndoMsg
   | SetStageBackgroundMsg;
 
@@ -1048,6 +1078,14 @@ export interface ShowExportMsg {
   data: ShowState;
 }
 
+/** Newest first. Sent only to the client that asked. */
+export interface BackupsMsg {
+  type: 'backups';
+  backups: ShowBackup[];
+  /** What the request just did, when it worked */
+  done?: 'created' | 'restored';
+}
+
 /** Broadcast whenever the undo stack changes */
 export interface UndoUpdateMsg {
   type: 'undoUpdate';
@@ -1080,6 +1118,7 @@ export type ServerMessage =
   | OscConfigUpdateMsg
   | TimelinesUpdateMsg
   | ShowExportMsg
+  | BackupsMsg
   | UndoUpdateMsg
   | StageBackgroundUpdateMsg;
 

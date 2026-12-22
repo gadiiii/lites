@@ -51,6 +51,7 @@ export type {
   OscConfigUpdateMsg,
   TimelinesUpdateMsg,
   ShowExportMsg,
+  ShowBackup,
   FlashMsg,
   UpdateSimplePageMsg,
   UndoUpdateMsg,

@@ -34,3 +34,6 @@ npm-debug.log*
 ## Companion module package output
 companion-module-lites/*.tgz
 companion-module-lites/pkg/
+
+## Show backups
+data/backups/
