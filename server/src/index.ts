@@ -39,7 +39,7 @@ import { registerLayers } from './layers.js';
 import { MidiEngine } from './midi.js';
 import { OscServer } from './osc.js';
 import { WsServer } from './websocket.js';
-import { Auth } from './auth.js';
+import { Auth, MIN_PASSWORD } from './auth.js';
 import { searchFixtures, fetchFixture } from './oflProxy.js';
 import { OutputRouter } from './output/OutputRouter.js';
 import { usedUniverses } from '@lites/shared';
@@ -92,6 +92,16 @@ function readBody(req: http.IncomingMessage): Promise<string> {
   });
 }
 
+/** Read a small JSON object, or null if it isn't one. */
+async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown> | null> {
+  try {
+    const v = JSON.parse((await readBodyBuffer(req, 10_000)).toString()) as unknown;
+    return v && typeof v === 'object' ? v as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Read a raw binary request body, rejecting when it exceeds maxBytes. */
 function readBodyBuffer(req: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -142,14 +152,44 @@ export interface ServerInstance {
 
 export async function startServer(overrides?: { port?: number; serialPort?: string }): Promise<ServerInstance> {
   console.log('[Boot] Starting lites v2 server…');
-  if (config.adminPassword) {
-    console.log('[Boot] Auth: ENABLED');
-  } else {
-    console.log('[Boot] Auth: DISABLED (set ADMIN_PASSWORD in .env to enable)');
-  }
-
   // ── 1. Auth ──────────────────────────────────────────────────────────────────
-  const auth = new Auth(config.adminPassword, config.apiKey);
+  const auth = new Auth(config.adminPassword, config.apiKey, path.join(path.dirname(config.showFilePath), 'access.json'));
+  console.log(auth.enabled
+    ? '[Boot] Password: on'
+    : '[Boot] Password: OFF. Anyone on this network can control lites. Set one in Setup, Access.');
+
+  /** Answer 401/403 unless this is a signed-in admin (or there's no password). */
+  const allowAdmin = (req: http.IncomingMessage, res: http.ServerResponse, token: string): boolean => {
+    // Another website open on the same device could otherwise post here for the user
+    const { origin, host } = req.headers;
+    if (origin && origin.replace(/^https?:\/\//, '') !== host) { sendJson(res, 403, { error: 'Forbidden' }); return false; }
+    if (!auth.isValid(token)) { sendJson(res, 401, { error: 'Unauthorized' }); return false; }
+    return true;
+  };
+
+  /** Wrong passwords being answered now, per address */
+  const wrong = new Map<string, number>();
+  /**
+   * Run a password check, answering for it when it fails. A wrong one is slow,
+   * and only a few run at once, so guessing takes forever. Nobody is locked
+   * out: Companion retrying an old password shares an address with the operator.
+   */
+  const guessPassword = async <V>(req: http.IncomingMessage, res: http.ServerResponse, check: () => Promise<V>): Promise<V | null> => {
+    const from = req.socket.remoteAddress ?? '';
+    const pending = wrong.get(from) ?? 0;
+    if (pending >= 5) { sendJson(res, 429, { error: 'Too many tries. Wait a moment.' }); return null; }
+    wrong.set(from, pending + 1);
+    try {
+      const result = await check();
+      if (result) return result;
+      await new Promise((r) => setTimeout(r, 1000));
+      sendJson(res, 401, { error: 'Invalid password' });
+      return null;
+    } finally {
+      const left = (wrong.get(from) ?? 1) - 1;
+      if (left > 0) wrong.set(from, left); else wrong.delete(from);
+    }
+  };
 
   // ── 2. Load show ─────────────────────────────────────────────────────────────
   const persistence = new Persistence(config.showFilePath);
@@ -238,32 +278,56 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
     const url = new URL(urlPath, 'http://x');
     const pathname = url.pathname;
 
+    const bearer = (req.headers['authorization'] ?? '').replace(/^Bearer\s+/i, '');
+
     if (req.method === 'POST' && pathname === '/api/auth/login') {
-      try {
-        const body = await readBody(req);
-        const { password } = JSON.parse(body) as { password: string };
-        const token = auth.login(password ?? '');
-        if (token) {
-          sendJson(res, 200, { token });
-        } else {
-          sendJson(res, 401, { error: 'Invalid password' });
-        }
-      } catch {
-        sendJson(res, 400, { error: 'Bad request' });
-      }
+      const body = await readJson(req);
+      if (typeof body?.password !== 'string') { sendJson(res, 400, { error: 'Bad request' }); return; }
+      const token = await guessPassword(req, res, () => auth.login(body.password as string));
+      if (token) sendJson(res, 200, { token });
       return;
     }
 
     if (req.method === 'GET' && pathname === '/api/auth/check') {
-      const token = (req.headers['authorization'] ?? '').replace('Bearer ', '');
-      sendJson(res, auth.isValid(token) ? 200 : 401, { ok: auth.isValid(token), authEnabled: auth.enabled });
+      const ok = auth.isValid(bearer);
+      sendJson(res, ok ? 200 : 401, { ok, authEnabled: auth.enabled, fromEnvironment: auth.fromEnvironment });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/auth/logout') {
+      auth.logout(bearer);
+      wsServer.dropSignedOut();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    // Set, change or (password: null) remove the admin password
+    if (req.method === 'POST' && pathname === '/api/auth/password') {
+      if (!allowAdmin(req, res, bearer)) return;
+      if (auth.fromEnvironment) { sendJson(res, 409, { error: 'The password is set in the .env file on the lites computer.' }); return; }
+      const body = await readJson(req);
+      const next = body?.password;
+      if (next !== null && (typeof next !== 'string' || next.length < MIN_PASSWORD)) {
+        sendJson(res, 400, { error: `Use at least ${MIN_PASSWORD} characters.` });
+        return;
+      }
+      // A signed-in iPad left on a chair mustn't be enough to lock everyone else out
+      if (auth.enabled && !await guessPassword(req, res, () => auth.isPassword(String(body?.current ?? '')))) return;
+      try {
+        const token = await auth.setPassword(next);
+        sendJson(res, 200, { token });
+        // Lets the device that asked store its new token before its connection drops
+        setTimeout(() => wsServer.dropSignedOut(), 1000);
+      } catch (e) {
+        console.error('[Auth] Could not save the password:', (e as Error).message);
+        sendJson(res, 500, { error: "The password couldn't be saved. The disk may be full." });
+      }
       return;
     }
 
     // ── Control API — for Companion, Stream Deck HTTP buttons, scripts ──────
     // Auth: `Authorization: Bearer <token|API_KEY>` (or ?key=) when auth is on.
     if (pathname === '/api/status' || pathname === '/api/control') {
-      const bearer = (req.headers['authorization'] ?? '').replace(/^Bearer\s+/i, '');
       const key = bearer || url.searchParams.get('key') || '';
       if (!auth.isValid(key)) { sendJson(res, 401, { ok: false, error: 'Unauthorized' }); return; }
 
@@ -345,6 +409,7 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
     }
 
     if (req.method === 'POST' && pathname === '/api/shutdown') {
+      if (!allowAdmin(req, res, bearer)) return;
       sendJson(res, 200, { ok: true, message: 'Server shutting down…' });
       setTimeout(() => {
         shutdown().then(() => process.exit(0)).catch(() => process.exit(1));
@@ -353,6 +418,7 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
     }
 
     if (req.method === 'POST' && pathname === '/api/system-shutdown') {
+      if (!allowAdmin(req, res, bearer)) return;
       if (process.env.ALLOW_SYSTEM_SHUTDOWN !== 'true') {
         sendJson(res, 403, { error: 'System shutdown not enabled. Set ALLOW_SYSTEM_SHUTDOWN=true in .env to enable.' });
         return;
@@ -371,11 +437,7 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
     }
 
     if (req.method === 'POST' && pathname === '/api/stage-background') {
-      // Requires admin auth when auth is enabled
-      if (auth.enabled) {
-        const token = (req.headers['authorization'] ?? '').replace('Bearer ', '');
-        if (!auth.isValid(token)) { sendJson(res, 401, { error: 'Unauthorized' }); return; }
-      }
+      if (!allowAdmin(req, res, bearer)) return;
       const contentType = req.headers['content-type'] ?? '';
       const ext = STAGE_BG_MIME[contentType];
       if (!ext) { sendJson(res, 415, { error: 'Use image/png, image/jpeg, or image/webp' }); return; }

@@ -2,6 +2,7 @@
 import React, { useCallback, useRef } from 'react';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { Download, History, Power, Undo2, Upload } from 'lucide-react';
+import { adminPost } from '../auth.js';
 import { useShowStore } from '../store/useShowStore.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
 import { confirmAction } from './ConfirmDialog.js';
@@ -71,7 +72,9 @@ export default function MoreMenu({ ws, children, side }: Props) {
       action: 'Shut down',
       danger: true,
     });
-    if (ok) fetch('/api/shutdown', { method: 'POST' }).catch(() => {});
+    if (!ok) return;
+    const res = await adminPost('/api/shutdown').catch(() => null);
+    if (res && !res.ok) addToast('error', "lites didn't shut down. Sign in again, then try once more.");
   };
 
   return (

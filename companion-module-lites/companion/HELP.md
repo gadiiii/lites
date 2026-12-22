@@ -6,7 +6,7 @@ Control a [lites](https://github.com/gadiiii/lites) DMX lighting server from Com
 
 1. Start lites. Its log prints the address to use under **Access on your network**, e.g. `http://192.168.1.20:3000`.
 2. In Companion, add a **lites** connection. Enter that **host** and **port** (default 3000).
-3. If lites has `ADMIN_PASSWORD` or `API_KEY` set, enter either one as the **password**. A dedicated `API_KEY` is recommended for Companion.
+3. If lites has a password (Setup → Access, or `ADMIN_PASSWORD`) or an `API_KEY`, enter either one as the **password**. A dedicated `API_KEY` is recommended for Companion.
 
 The connection logs in again and reconnects by itself if lites restarts.
 

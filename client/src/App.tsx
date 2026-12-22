@@ -13,56 +13,41 @@ const SettingsPage = lazy(() => import('./components/SettingsPage.js'));
 const SimplePageAdmin = lazy(() => import('./components/SimplePageAdmin.js'));
 import LoginPage from './components/LoginPage.js';
 import ToastHost from './components/ToastHost.js';
+import { checkAuth } from './auth.js';
+import { useShowStore } from './store/useShowStore.js';
 import { useKeyboardShortcuts } from './ws/useKeyboardShortcuts.js';
 import { T } from './theme.js';
 import { useViewportClass } from './useViewport.js';
 
 const TITLES: Record<View, string> = { live: 'Live', presets: 'Presets', show: 'Show', settings: 'Setup', performer: 'Performer page' };
 
-type AuthState = 'checking' | 'login' | 'ok';
-
 export default function App() {
-  const [authState, setAuthState] = useState<AuthState>('checking');
   const ws = useWebSocket();
   const [activeView, setActiveView] = useState<View>('live');
   useKeyboardShortcuts(ws.send, activeView);
   const vp = useViewportClass();
   const compact = vp !== 'wide';
 
-  // On mount: check whether auth is required and if stored token is valid
+  // Ask before showing anything; useWebSocket asks again whenever it's cut off
+  const signedOut = useShowStore((s) => s.signedOut);
+  const [checking, setChecking] = useState(true);
   useEffect(() => {
-    const token = localStorage.getItem('lites_token') ?? '';
-    fetch('/api/auth/check', {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-      .then((r) => r.json() as Promise<{ ok: boolean; authEnabled: boolean }>)
-      .then(({ ok, authEnabled }) => {
-        if (!authEnabled || ok) {
-          setAuthState('ok');
-        } else {
-          setAuthState('login');
-        }
-      })
-      .catch(() => {
-        // Server unreachable — proceed anyway; WS will fail separately
-        setAuthState('ok');
-      });
+    checkAuth()
+      .then(({ ok }) => useShowStore.setState({ signedOut: !ok }))
+      .catch(() => {}) // can't reach the server: the page itself will say so
+      .finally(() => setChecking(false));
   }, []);
 
-  if (authState === 'checking') {
+  if (checking) {
     return (
       <div style={{ width: '100%', height: '100%', background: T.bg }} />
     );
   }
 
-  if (authState === 'login') {
+  if (signedOut) {
     return (
       <LoginPage
-        onLogin={() => {
-          setAuthState('ok');
-          // Re-render triggers useWebSocket to rebuild URL with new token
-          window.location.reload();
-        }}
+        onLogin={() => window.location.reload()} // connects again, with the new token
       />
     );
   }

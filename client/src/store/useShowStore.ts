@@ -78,6 +78,8 @@ interface ShowStore {
   backupsOpen: boolean;
   /** Why the backups opened by themselves, when they did */
   backupsNotice: string | null;
+  /** This device has to sign in: there's a password and its token isn't valid (any more) */
+  signedOut: boolean;
   undoAvailable: boolean;
   undoLabel: string | null;
 
@@ -203,6 +205,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
   backups: null,
   backupsOpen: false,
   backupsNotice: null,
+  signedOut: false,
   undoAvailable: false,
   undoLabel: null,
   selectedFixtureIds: [],

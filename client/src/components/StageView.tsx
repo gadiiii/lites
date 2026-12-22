@@ -14,6 +14,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Stage, Layer, Rect, Image as KonvaImage } from 'react-konva';
 import type { KonvaEventObject } from 'konva/lib/Node';
+import { authHeaders } from '../auth.js';
 import { useShowStore } from '../store/useShowStore.js';
 import FixtureCircle, { LightPool } from './FixtureCircle.js';
 import { T } from '../theme.js';
@@ -230,12 +231,11 @@ export default function StageView({ ws, insets }: Props) {
 
   const uploadBackground = useCallback(async (file: File) => {
     try {
-      const token = localStorage.getItem('lites_token') ?? '';
       const res = await fetch('/api/stage-background', {
         method: 'POST',
         headers: {
           'Content-Type': file.type,
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...authHeaders(),
         },
         body: file,
       });

@@ -37,3 +37,6 @@ companion-module-lites/pkg/
 
 ## Show backups
 data/backups/
+
+## Admin password (hashed) and sign-ins
+data/access.json
