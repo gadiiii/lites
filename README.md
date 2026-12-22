@@ -130,6 +130,20 @@ If two universes would go to the same place, only the first is sent and the othe
 
 ---
 
+## Password
+
+Without a password, anyone on your network can open lites, change the show and shut it down. Set one in **Setup → Access**.
+
+- Each device asks for it once and stays signed in for 30 days, also when lites restarts. Changing the password signs every other device out.
+- The Performer page never asks for it. It can run the lights but can't change the show.
+- Companion and the HTTP API need it too, or an `API_KEY`.
+- It's kept as a hash in `access.json` beside the show file, never in the show, its exports or its backups. **Forgot it?** Delete that file on the lites computer and restart.
+- `ADMIN_PASSWORD` in `.env` takes precedence, and can then only be changed there.
+
+lites uses plain HTTP, so someone able to capture traffic on the network could read the password. Don't reuse one from elsewhere, and don't expose lites to the internet.
+
+---
+
 ## Backups
 
 lites keeps dated copies of the show in `data/backups/`, beside the show file. Open **More → Backups** to go back to one.
@@ -151,7 +165,7 @@ The copies are on the same computer as the show. Use **Export show** to keep one
 | `DMX_FPS` | `40` | DMX output frame rate (max ~44 for the Pro) |
 | `WS_PORT` | `3000` | HTTP + WebSocket listen port |
 | `SHOW_FILE` | `../data/show.json` | Path to the show data file (relative to `server/`) |
-| `ADMIN_PASSWORD` | — | Require a password for the admin UI |
+| `ADMIN_PASSWORD` | — | Require a password for the admin UI. Overrides the one set in Setup |
 | `API_KEY` | — | Long-lived key for Companion and the HTTP control API |
 
 ---

@@ -13,13 +13,14 @@
 
 import { useEffect, useRef, useCallback, useMemo } from 'react';
 import type { ClientMessage, FixtureParams, ServerMessage } from '../types.js';
+import { checkAuth, getToken } from '../auth.js';
 import { useShowStore } from '../store/useShowStore.js';
 import type { SimplePageConfig } from '../types.js';
 
 function buildWsUrl(): string {
   if (typeof window === 'undefined') return 'ws://localhost:3000/ws';
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-  const token = localStorage.getItem('lites_token') ?? '';
+  const token = getToken();
   return `${proto}://${window.location.host}/ws${token ? `?token=${encodeURIComponent(token)}` : ''}`;
 }
 
@@ -213,6 +214,8 @@ export function useWebSocket() {
         reconnectDelay.current = Math.min(reconnectDelay.current * 2, MAX_RECONNECT_MS);
         connect();
       }, reconnectDelay.current);
+      // Refused for want of the password looks the same as lites being off, so ask
+      checkAuth().then(({ ok }) => { if (!ok) useShowStore.setState({ signedOut: true }); }, () => {});
     });
 
     // No 'error' listener: the browser's error event carries no detail and a

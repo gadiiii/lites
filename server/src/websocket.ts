@@ -236,6 +236,8 @@ export class WsServer {
 
   private showState: ShowState;
   private clientRoles = new WeakMap<WebSocket, 'admin' | 'simple'>();
+  /** The token each admin connected with */
+  private adminTokens = new WeakMap<WebSocket, string>();
   private flashSnapshot: Record<string, number> = {};
   /** Clients skipped by broadcastVolatile because their send buffer was full. */
   private laggingClients = new Set<WebSocket>();
@@ -288,6 +290,7 @@ export class WsServer {
       const url = new URL(req.url ?? '/', 'http://x');
       const role = url.searchParams.get('role') === 'simple' ? 'simple' : 'admin';
       this.clientRoles.set(ws, role);
+      if (role === 'admin') this.adminTokens.set(ws, url.searchParams.get('token') ?? '');
       console.log(`[WS] ${role} client connected. Total: ${this.wss.clients.size}`);
       this.sendToClient(ws, this.buildStateMsg());
       this.sendToClient(ws, this.tempoMsg());
@@ -366,6 +369,14 @@ export class WsServer {
         blackout: this.engine.isBlackout(),
         masterDimmer: this.engine.getMasterDimmer(),
       } as DmxUpdateMsg);
+    }
+  }
+
+  /** Disconnect admins whose sign-in no longer counts, after the password changes. */
+  dropSignedOut(): void {
+    for (const client of this.wss.clients) {
+      const token = this.adminTokens.get(client);
+      if (token !== undefined && !this.auth.isValid(token)) client.close(4401, 'Signed out');
     }
   }
 

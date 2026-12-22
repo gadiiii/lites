@@ -7,6 +7,7 @@
  */
 
 import React, { useState } from 'react';
+import { setToken } from '../auth.js';
 import { T } from '../theme.js';
 import { Btn, Input, Label } from '../ui.js';
 
@@ -34,10 +35,10 @@ export default function LoginPage({ onLogin }: Props) {
 
       if (res.ok) {
         const { token } = await res.json() as { token: string };
-        localStorage.setItem('lites_token', token);
+        setToken(token);
         onLogin(token);
       } else {
-        setError('Incorrect password.');
+        setError(res.status === 429 ? 'Too many tries. Wait a moment.' : 'Incorrect password.');
         setPassword('');
       }
     } catch {
@@ -66,7 +67,8 @@ export default function LoginPage({ onLogin }: Props) {
           border: `1px solid ${T.border}`,
           borderRadius: T.radius,
           padding: '36px 40px',
-          width: 320,
+          width: 'min(360px, calc(100vw - 32px))',
+          boxSizing: 'border-box',
           display: 'flex',
           flexDirection: 'column',
           gap: 16,
@@ -85,14 +87,16 @@ export default function LoginPage({ onLogin }: Props) {
 
         {/* Password field */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <Label as="label">Password</Label>
+          <Label as="label" htmlFor="password">Password</Label>
           <Input
+            id="password"
+            autoComplete="current-password"
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             hasError={!!error}
             autoFocus
-            style={{ fontSize: 14, padding: '9px 12px', width: '100%', boxSizing: 'border-box' }}
+            style={{ fontSize: 16, padding: '12px', width: '100%', boxSizing: 'border-box' }}
           />
         </div>
 
@@ -106,7 +110,7 @@ export default function LoginPage({ onLogin }: Props) {
           type="submit"
           variant="primary"
           disabled={loading}
-          style={{ width: '100%', padding: '10px', fontSize: 14, opacity: loading ? 0.6 : 1, marginTop: 4 }}
+          style={{ width: '100%', padding: '13px', fontSize: 16, opacity: loading ? 0.6 : 1, marginTop: 4 }}
         >
           {loading ? 'Signing in…' : 'Sign In'}
         </Btn>
