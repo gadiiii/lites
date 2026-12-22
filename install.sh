@@ -27,7 +27,11 @@ echo ""
 
 # ── 1. Build tools ────────────────────────────────────────────────────────────
 info "Checking build tools (needed for serialport native module)…"
-if ! dpkg -l build-essential python3 git curl 2>/dev/null | grep -q "^ii" 2>/dev/null; then
+MISSING=false
+for tool in g++ make python3 git curl; do
+  command -v "$tool" &>/dev/null || MISSING=true
+done
+if [[ "$MISSING" == true ]]; then
   if command -v apt-get &>/dev/null; then
     info "Installing build-essential, python3, git, curl via apt…"
     sudo apt-get update -qq
@@ -106,9 +110,9 @@ done
 
 if [[ -n "$DETECTED_PORT" ]]; then
   sed -i "s|^SERIAL_PORT=.*|SERIAL_PORT=$DETECTED_PORT|" .env
-  success "Detected ENTTEC device at $DETECTED_PORT — written to .env"
+  success "Found a USB serial device at $DETECTED_PORT. Choose it in lites under Setup, Connections."
 else
-  warn "No USB serial device found yet. Edit .env and set SERIAL_PORT after plugging in the ENTTEC device."
+  warn "No USB serial device found yet. Plug it in, then choose it in lites under Setup, Connections."
 fi
 
 # ── 7. USB / dialout permissions ──────────────────────────────────────────────
@@ -123,8 +127,8 @@ else
 fi
 
 # ── 8. Systemd service (optional) ─────────────────────────────────────────────
+SERVICE_FILE="/etc/systemd/system/lites.service"
 if [[ "$SERVICE" == true ]]; then
-  SERVICE_FILE="/etc/systemd/system/lites.service"
   NODE_BIN=$(command -v node)
   info "Installing systemd service…"
   sudo tee "$SERVICE_FILE" > /dev/null <<EOF
@@ -145,18 +149,36 @@ WantedBy=multi-user.target
 EOF
   sudo systemctl daemon-reload
   sudo systemctl enable lites
-  sudo systemctl start lites
-  success "lites service installed and started."
+  success "lites service installed."
   info "Service commands:"
   echo "    sudo systemctl status lites"
   echo "    sudo systemctl restart lites"
   echo "    journalctl -u lites -f"
 fi
 
+# An update isn't live until the running copy is replaced
+if [[ -f "$SERVICE_FILE" ]]; then
+  SERVICE=true
+  info "Restarting lites…"
+  sudo systemctl restart lites
+  sleep 3
+  if ! systemctl is-active --quiet lites; then
+    error "lites did not start. See why with: journalctl -u lites -n 50"
+  fi
+  success "The new version is running."
+fi
+
+# ── Where the show is saved ───────────────────────────────────────────────────
+# Same rule as server/src/config.ts. An existing .env is never changed, so an
+# older install keeps using the show file it already has.
+SHOW_FILE=$(sed -n 's/^SHOW_FILE=//p' .env | tail -1)
+SHOW_FILE=$(realpath -m "${SHOW_FILE:-data/show.json}")
+
 # ── Done ──────────────────────────────────────────────────────────────────────
 echo ""
 success "Installation complete!"
 echo ""
+echo -e "  Your show is saved in ${B}$SHOW_FILE${N}"
 if [[ "$SERVICE" == true ]]; then
   LAN_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
   echo -e "  lites is running as a system service."

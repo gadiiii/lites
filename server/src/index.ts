@@ -194,6 +194,7 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
   // ── 2. Load show ─────────────────────────────────────────────────────────────
   const persistence = new Persistence(config.showFilePath);
   const showState = await persistence.load();
+  console.log(`[Boot] Show file: ${config.showFilePath}`);
 
   // ── 3. Create output driver ───────────────────────────────────────────────────
   const savedDriverCfg = showState.outputDriverConfig;
