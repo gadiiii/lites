@@ -387,6 +387,9 @@ function OutputDriverPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } 
           {DRIVER_OPTIONS}
         </Select>
         <OutputFields config={config} universeLabel={multi ? 'First universe' : 'Universe'} onChange={setMain} />
+        {status === 'error' && (
+          <span role="status" style={{ fontSize: 14, color: T.danger }}>Not connected. Trying again…</span>
+        )}
       </div>
 
       {multi && routes.map((r) => {

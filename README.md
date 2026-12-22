@@ -164,7 +164,7 @@ The copies are on the same computer as the show. Use **Export show** to keep one
 | `SERIAL_PORT` | `/dev/ttyUSB0` | Path to the ENTTEC DMX USB Pro serial device |
 | `DMX_FPS` | `40` | DMX output frame rate (max ~44 for the Pro) |
 | `WS_PORT` | `3000` | HTTP + WebSocket listen port |
-| `SHOW_FILE` | `../data/show.json` | Path to the show data file (relative to `server/`) |
+| `SHOW_FILE` | `data/show.json` in the lites folder | Path to the show data file. A relative path starts from the folder lites is started in |
 | `ADMIN_PASSWORD` | — | Require a password for the admin UI. Overrides the one set in Setup |
 | `API_KEY` | — | Long-lived key for Companion and the HTTP control API |
 
@@ -373,24 +373,18 @@ To add a new profile (e.g. a 5-channel fixture with strobe):
 
 ---
 
-## Raspberry Pi Deployment Tips
+## Linux Server
 
-- Use Node 20 LTS: `nvm install 20`
-- `npm install` will build the serialport native binary; ensure `build-essential` and `python3` are installed: `sudo apt install build-essential python3`
-- Run as a systemd service for auto-start on boot:
+`install.sh` sets up lites on a Linux computer, including a Raspberry Pi. Run it as your normal user, not root:
 
-```ini
-[Unit]
-Description=lites DMX Controller
-After=network.target
-
-[Service]
-WorkingDirectory=/home/pi/lites
-ExecStart=/usr/bin/node server/dist/index.js
-Restart=on-failure
-User=pi
-Environment=SERIAL_PORT=/dev/ttyUSB0
-
-[Install]
-WantedBy=multi-user.target
+```bash
+curl -fsSL https://raw.githubusercontent.com/gadiiii/lites/main/install.sh -o install.sh
+bash install.sh --service
 ```
+
+It installs what lites needs, puts lites in `~/lites`, and with `--service` starts it on every boot. Then open the address it prints and choose the DMX adapter in **Setup → Connections**.
+
+- **Update:** run the same two commands. lites restarts at the end, so the lights go dark for a few seconds.
+- **Show file:** the installer prints where it is, and so does the log. New installs use `~/lites/data/show.json`. Older ones set `SHOW_FILE=../data/show.json` in `~/lites/.env`, which is `~/data/show.json`; they keep using it.
+- **USB adapter:** if it is unplugged, or isn't ready when the computer starts, lites tries again every 2 seconds.
+- **Log:** `journalctl -u lites -n 50`

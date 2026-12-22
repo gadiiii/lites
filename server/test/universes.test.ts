@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import dgram from 'dgram';
 import { resolveUniverseRoutes, usedUniverses, type OutputDriverConfig } from '@lites/shared';
 import { OutputRouter } from '../src/output/OutputRouter.js';
@@ -127,6 +127,53 @@ describe('OutputRouter', () => {
     await expect(router.open()).rejects.toThrow('no');
     router.send(new Uint8Array(8192));
     expect(good.frames.length).toBe(1);
+  });
+
+  describe('when an output stops working', () => {
+    /** An adapter that can be unplugged and plugged back in. */
+    function adapter(pluggedIn: boolean) {
+      const state = { pluggedIn, opened: [] as Fake[], status: [] as boolean[] };
+      const router = new OutputRouter({ driver: 'enttec-usb', serialPort: '/dev/x' }, {}, [1], (c) => {
+        const f = new Fake(c);
+        f.open = async () => { if (!state.pluggedIn) throw new Error('no such file'); state.opened.push(f); };
+        return f;
+      }, 5);
+      router.onStatus = (working) => state.status.push(working);
+      return { state, router, unplug: () => { state.pluggedIn = false; state.opened.at(-1)!.onLost!(); } };
+    }
+
+    it('connects once an adapter missing at startup appears', async () => {
+      const { state, router } = adapter(false);
+      await expect(router.open()).rejects.toThrow('no such file');
+      expect(router.working).toBe(false);
+      state.pluggedIn = true;
+      await vi.waitFor(() => expect(router.working).toBe(true));
+      router.send(new Uint8Array(8192));
+      expect(state.opened.map((f) => f.frames.length)).toEqual([1]);
+      expect(state.status).toEqual([false, true]);
+      await router.close();
+    });
+
+    it('releases a lost adapter and picks it up again', async () => {
+      const { state, router, unplug } = adapter(true);
+      await router.open();
+      unplug();
+      await vi.waitFor(() => expect(state.opened[0].closed).toBe(1));
+      expect(state.status).toEqual([false]);
+      state.pluggedIn = true;
+      await vi.waitFor(() => expect(state.opened).toHaveLength(2));
+      expect(state.status).toEqual([false, true]);
+      await router.close();
+    });
+
+    it('stops trying once closed', async () => {
+      const { state, router } = adapter(false);
+      await router.open().catch(() => {});
+      await router.close();
+      state.pluggedIn = true;
+      await new Promise((r) => setTimeout(r, 30));
+      expect(state.opened).toHaveLength(0);
+    });
   });
 });
 

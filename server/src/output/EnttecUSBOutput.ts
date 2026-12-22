@@ -19,6 +19,7 @@ export class EnttecUSBOutput implements DMXOutput {
   private path: string;
   private port: SerialPortType | null = null;
   private ready = false;
+  onLost?: () => void;
 
   // Pre-allocated frame buffer (reused each send to avoid GC pressure)
   private readonly frameBuffer = Buffer.allocUnsafe(FRAME_SIZE);
@@ -63,13 +64,9 @@ export class EnttecUSBOutput implements DMXOutput {
         console.log(`[DMX] ENTTEC USB Pro connected on "${this.path}".`);
 
         port.on('error', (e) => {
-          console.error(`[DMX] Serial error: ${e.message}`);
-          this.ready = false;
+          this.lose(port, `Serial error: ${e.message}`);
         });
-        port.on('close', () => {
-          console.warn('[DMX] Serial port closed.');
-          this.ready = false;
-        });
+        port.on('close', () => this.lose(port, 'Serial port closed.'));
 
         resolve();
       });
@@ -79,12 +76,18 @@ export class EnttecUSBOutput implements DMXOutput {
   send(universe: Uint8Array): void {
     if (!this.ready || !this.port) return;
     this.frameBuffer.set(universe, 5);
-    this.port.write(this.frameBuffer, (err) => {
-      if (err) {
-        console.error(`[DMX] Write error: ${err.message}`);
-        this.ready = false;
-      }
+    const port = this.port;
+    port.write(this.frameBuffer, (err) => {
+      if (err) this.lose(port, `Write error: ${err.message}`);
     });
+  }
+
+  /** Report a failure once. Closing on purpose clears `port` first, so it isn't one. */
+  private lose(port: SerialPortType, why: string): void {
+    if (!this.ready || this.port !== port) return;
+    this.ready = false;
+    console.error(`[DMX] ${why}`);
+    this.onLost?.();
   }
 
   close(): Promise<void> {

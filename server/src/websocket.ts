@@ -261,6 +261,7 @@ export class WsServer {
     outputs: OutputRouter
   ) {
     this.outputs = outputs;
+    outputs.onStatus = () => this.broadcast(this.outputMsg());
     this.engine = engine;
     this.patch = patch;
     this.persistence = persistence;
@@ -294,6 +295,7 @@ export class WsServer {
       console.log(`[WS] ${role} client connected. Total: ${this.wss.clients.size}`);
       this.sendToClient(ws, this.buildStateMsg());
       this.sendToClient(ws, this.tempoMsg());
+      if (role === 'admin') this.sendToClient(ws, this.outputMsg());
       this.sendToClient(ws, { type: 'undoUpdate', available: this.undoManager.available, label: this.undoManager.peekLabel() });
       const { recovery } = this.persistence;
       if (recovery && role === 'admin') {
@@ -951,7 +953,7 @@ export class WsServer {
         break;
       }
       case 'getOutputDriver':
-        this.sendToClient(ws, this.outputMsg('connected'));
+        this.sendToClient(ws, this.outputMsg());
         break;
 
       // ── MIDI ───────────────────────────────────────────────────────────────
@@ -1195,12 +1197,12 @@ export class WsServer {
     this.broadcast({ type: 'dmxUpdate', fixtures, blackout: active, masterDimmer: this.engine.getMasterDimmer() } as DmxUpdateMsg);
   }
 
-  private outputMsg(driverStatus: 'connected' | 'error'): OutputDriverUpdateMsg {
+  private outputMsg(): OutputDriverUpdateMsg {
     return {
       type: 'outputDriverUpdate',
       config: this.showState.outputDriverConfig,
       universeOutputs: this.showState.universeOutputs ?? {},
-      driverStatus,
+      driverStatus: this.outputs.working ? 'connected' : 'error',
     };
   }
 
@@ -1211,17 +1213,13 @@ export class WsServer {
   ): Promise<void> {
     this.showState = { ...this.showState, ...changes };
     this.persistence.scheduleSave(this.showState);
-    try {
-      await apply();
-      this.broadcast(this.outputMsg('connected'));
-    } catch {
-      this.broadcast(this.outputMsg('error')); // the router already logged why
-    }
+    await apply().catch(() => {}); // the router logged why, and keeps trying
+    this.broadcast(this.outputMsg());
   }
 
   /** Start or stop universes as fixtures move between them. */
   private followPatchedUniverses(): void {
-    this.outputs.setUniverses(this.patch.getUniverses()).catch(() => this.broadcast(this.outputMsg('error')));
+    this.outputs.setUniverses(this.patch.getUniverses()).catch(() => {}); // reported through onStatus
   }
 
   // ── Backups ───────────────────────────────────────────────────────────────
