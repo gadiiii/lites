@@ -5,7 +5,7 @@
  *   - starts fitted to the rig, and re-fits on resize until the user moves it
  *   - wheel or two-finger pinch: zoom toward the pointer (clamped 0.3–3×)
  *   - drag empty space: pan (fixture drags win — nearest draggable ancestor)
- *   - double-click/double-tap empty space (or the Fit button): fit the rig
+ *   - double-click/double-tap empty space (or the fit button): fit the rig
  *
  * Optional stage-plot background image renders behind fixtures in world
  * coordinates, so it pans/zooms with them. Clicking the background deselects.
@@ -17,14 +17,17 @@ import type { KonvaEventObject } from 'konva/lib/Node';
 import { useShowStore } from '../store/useShowStore.js';
 import FixtureCircle, { LightPool } from './FixtureCircle.js';
 import { T } from '../theme.js';
-import { Btn } from '../ui.js';
+import * as Popover from '@radix-ui/react-popover';
+import { Image as ImageIcon, Maximize } from 'lucide-react';
+import Slider from './Slider.js';
+import css from './live.module.css';
+import overlay from './overlay.module.css';
 import type { useWebSocket } from '../ws/useWebSocket.js';
-import { useCoarsePointer } from '../useViewport.js';
 
 interface Props {
   ws: ReturnType<typeof useWebSocket>;
-  /** When set (phones/tablets), shows a Fixtures button that calls it */
-  onShowFixtures?: () => void;
+  /** Edges covered by floating controls; the fitted rig stays clear of them */
+  insets?: { top: number; right: number };
 }
 
 /** World-space margin around fixtures when fitting: ring radius + label. */
@@ -39,8 +42,8 @@ export function fitView(points: { x: number; y: number }[], w: number, h: number
     minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
     minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
   }
-  minX -= FIT_PAD; maxX += FIT_PAD; minY -= FIT_PAD; maxY += FIT_PAD + 16; // label below ring
-  const scale = Math.max(MIN_SCALE, Math.min(FIT_MAX_SCALE, w / (maxX - minX), h / (maxY - minY)));
+  minX -= FIT_PAD; maxX += FIT_PAD; minY -= FIT_PAD; maxY += FIT_PAD + 16; // label below lens
+  const scale = Math.max(MIN_FIT_SCALE, Math.min(FIT_MAX_SCALE, w / (maxX - minX), h / (maxY - minY)));
   return {
     scale,
     x: w / 2 - ((minX + maxX) / 2) * scale,
@@ -49,10 +52,13 @@ export function fitView(points: { x: number; y: number }[], w: number, h: number
 }
 
 const MIN_SCALE = 0.3;
+/** A docked inspector on a small phone leaves very little stage */
+const MIN_FIT_SCALE = 0.15;
 const MAX_SCALE = 3;
 const ZOOM_FACTOR = 1.08;
 
-export default function StageView({ ws, onShowFixtures }: Props) {
+export default function StageView({ ws, insets }: Props) {
+  const top = insets?.top ?? 0, right = insets?.right ?? 0;
   const containerRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [size, setSize] = useState({ width: 800, height: 600 });
@@ -64,19 +70,40 @@ export default function StageView({ ws, onShowFixtures }: Props) {
   const setSelected = useShowStore((s) => s.setSelectedFixture);
   const stageBackground = useShowStore((s) => s.stageBackground);
   const addToast = useShowStore((s) => s.addToast);
-  const selectedCount = useShowStore((s) => s.selectedFixtureIds.length);
-  const coarse = useCoarsePointer();
 
   // Auto-fit until the user zooms or pans by hand
   const autoFit = useRef(true);
   const positionCount = useShowStore((s) => Object.keys(s.fixturePositions).length);
   const fit = useCallback(() => {
     const pts = Object.values(useShowStore.getState().fixturePositions);
-    setView(fitView(pts, size.width, size.height));
-  }, [size.width, size.height]);
+    const v = fitView(pts, size.width - right, size.height - top - 14); // names are drawn in px, below the lens
+    return { ...v, y: v.y + top };
+  }, [size.width, size.height, top, right]);
+
+  // Glide when controls open or close, so the lights don't jump under your finger
+  const glide = useRef(0);
+  const shownInsets = useRef(`${top},${right}`);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const moveTo = useCallback((to: typeof view, animate: boolean) => {
+    cancelAnimationFrame(glide.current);
+    if (!animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setView(to); return; }
+    const from = viewRef.current, start = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, Math.max(0, (now - start) / 220)), k = 1 - Math.pow(1 - t, 4);
+      const mix = (a: number, b: number) => a + (b - a) * k;
+      setView({ scale: mix(from.scale, to.scale), x: mix(from.x, to.x), y: mix(from.y, to.y) });
+      if (t < 1) glide.current = requestAnimationFrame(step);
+    };
+    glide.current = requestAnimationFrame(step);
+  }, []);
+  useEffect(() => () => cancelAnimationFrame(glide.current), []);
+
   useEffect(() => {
-    if (autoFit.current) fit();
-  }, [fit, positionCount]);
+    const key = `${top},${right}`;
+    if (autoFit.current) moveTo(fit(), shownInsets.current !== key);
+    shownInsets.current = key;
+  }, [fit, moveTo, positionCount, top, right]);
 
   // Load the background image element when the URL changes
   const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null);
@@ -116,6 +143,7 @@ export default function StageView({ ws, onShowFixtures }: Props) {
     const stage = e.target.getStage();
     if (!stage) return;
     autoFit.current = false;
+    cancelAnimationFrame(glide.current);
     const pointer = stage.getPointerPosition();
     if (!pointer) return;
     setView((v) => {
@@ -132,13 +160,14 @@ export default function StageView({ ws, onShowFixtures }: Props) {
     const stage = e.target.getStage();
     if (!stage || e.target !== stage) return;
     autoFit.current = false;
+    cancelAnimationFrame(glide.current);
     setView((v) => ({ ...v, x: stage.x(), y: stage.y() }));
   }, []);
 
   const resetView = useCallback(() => {
     autoFit.current = true;
-    fit();
-  }, [fit]);
+    moveTo(fit(), true);
+  }, [fit, moveTo]);
 
   // Two-finger pinch: zoom about the midpoint, and pan with it
   const pinch = useRef<{ dist: number; cx: number; cy: number } | null>(null);
@@ -157,8 +186,9 @@ export default function StageView({ ws, onShowFixtures }: Props) {
     pinch.current = cur;
     if (!prev || prev.dist === 0) return;
     autoFit.current = false;
+    cancelAnimationFrame(glide.current);
     setView((v) => {
-      const scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, v.scale * (cur.dist / prev.dist)));
+      const scale = Math.max(MIN_FIT_SCALE, Math.min(MAX_SCALE, v.scale * (cur.dist / prev.dist)));
       const wx = (prev.cx - v.x) / v.scale, wy = (prev.cy - v.y) / v.scale;
       return { scale, x: cur.cx - wx * scale, y: cur.cy - wy * scale };
     });
@@ -236,7 +266,7 @@ export default function StageView({ ws, onShowFixtures }: Props) {
 
   // Canvas text doesn't pick up a web font by itself: redraw once it has loaded
   const [fontReady, setFontReady] = useState(false);
-  useEffect(() => { void document.fonts.load(`500 13px ${T.font}`).then(() => setFontReady(true)); }, []);
+  useEffect(() => { void document.fonts.load(`600 15px ${T.font}`).then(() => setFontReady(true)); }, []);
 
   return (
     <div
@@ -302,68 +332,29 @@ export default function StageView({ ws, onShowFixtures }: Props) {
         </Layer>
       </Stage>
 
-      {onShowFixtures && (
-        <Btn
-          onClick={onShowFixtures}
-          style={{
-            position: 'absolute', top: 8, left: 8,
-            background: T.surface, boxShadow: T.shadow.sm,
-            color: T.text, borderColor: selectedCount ? T.select : T.border2,
-          }}
-        >
-          Fixtures{selectedCount ? ` (${selectedCount})` : ''}
-        </Btn>
-      )}
-
-      {/* View + background controls overlay */}
-      <div
-        style={{
-          position: 'absolute',
-          top: 8,
-          right: 8,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 6,
-          background: T.surface,
-          border: `1px solid ${T.border}`,
-          borderRadius: T.radiusSm,
-          padding: coarse ? 4 : '4px 8px',
-          boxShadow: T.shadow.sm,
-        }}
-      >
-        <span style={{ fontFamily: T.font, fontSize: 12, color: T.muted, minWidth: 34, textAlign: 'right' }}>
-          {Math.round(view.scale * 100)}%
-        </span>
-        <Btn size="sm" variant="ghost" onClick={resetView} title="Fit all fixtures (or double-click the stage)">Fit</Btn>
-        <Btn size="sm" variant="ghost" onClick={() => fileRef.current?.click()} title="Upload a stage-plot background image">Image</Btn>
-        {stageBackground && (
-          <>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={stageBackground.opacity}
-              onChange={(e) => setBgOpacity(Number(e.target.value))}
-              title="Background opacity"
-              style={{ width: 60, accentColor: T.select }}
-            />
-            <Btn
-              size="sm"
-              variant="ghost"
-              onClick={() => ws.send({ type: 'setStageBackground', background: null })}
-              title="Remove background image"
-              style={{ color: T.danger }}
-            >
-              ×
-            </Btn>
-          </>
-        )}
+      <div className={css.stageTools}>
+        <button className={css.tool} onClick={resetView} aria-label="Fit all lights on screen" title="Fit all lights on screen">
+          <Maximize size={20} aria-hidden />
+        </button>
+        <Popover.Root>
+          <Popover.Trigger className={css.tool} aria-label="Stage picture" title="Stage picture"><ImageIcon size={20} aria-hidden /></Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content className={overlay.popover} side="top" align="start" sideOffset={10} collisionPadding={12}>
+              <strong style={{ fontSize: 17 }}>Stage picture</strong>
+              {stageBackground ? (
+                <Slider label="Opacity" value={Math.round(stageBackground.opacity * 100)} max={100} display={`${Math.round(stageBackground.opacity * 100)}%`} onChange={(v) => setBgOpacity(v / 100)} />
+              ) : <span style={{ fontSize: 15, color: T.muted, lineHeight: 1.45 }}>Put a photo or plan of your stage behind the lights.</span>}
+              <button className={`${overlay.btn} ${stageBackground ? '' : overlay.confirm}`} onClick={() => fileRef.current?.click()}>
+                {stageBackground ? 'Replace picture' : 'Choose a picture'}
+              </button>
+              {stageBackground && (
+                <button className={`${overlay.btn} ${overlay.danger}`} onClick={() => ws.send({ type: 'setStageBackground', background: null })}>Remove picture</button>
+              )}
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
         <input
-          ref={fileRef}
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          style={{ display: 'none' }}
+          ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden
           onChange={(e) => {
             const file = e.target.files?.[0];
             if (file) void uploadBackground(file);

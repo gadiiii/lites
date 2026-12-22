@@ -20,10 +20,12 @@ interface Props {
   curve?: number;
   /** CSS background for the track, replacing the plain fill */
   track?: string;
+  /** Tall rounded track with the label and value inside it */
+  pill?: boolean;
   onChange: (value: number) => void;
 }
 
-export default function Slider({ label, value, min = 0, max, display, curve = 1, track, onChange }: Props) {
+export default function Slider({ label, value, min = 0, max, display, curve = 1, track, pill, onChange }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const start = useRef<{ x: number; live: boolean } | null>(null);
   const last = useRef(value);
@@ -72,10 +74,10 @@ export default function Slider({ label, value, min = 0, max, display, curve = 1,
   const text = display ?? String(value);
   return (
     <div style={{ minWidth: 0 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 5, fontSize: 13 }}>
+      {!pill && <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 5, fontSize: 14 }}>
         <span style={{ color: T.textSub }}>{label}</span>
         <span style={{ color: T.text, fontFamily: T.font }}>{text}</span>
-      </div>
+      </div>}
       <div
         ref={ref}
         role="slider"
@@ -93,16 +95,21 @@ export default function Slider({ label, value, min = 0, max, display, curve = 1,
         style={{
           position: 'relative', height: coarse ? 40 : 28, borderRadius: T.radiusSm, overflow: 'hidden',
           background: track ?? T.surface3, border: `1px solid ${T.border2}`,
+          ...(pill ? { height: 52, borderRadius: 26, background: T.surface2, border: 0 } : {}),
           cursor: 'ew-resize', touchAction: 'pan-y', userSelect: 'none',
         }}
       >
         {!track && (
-          <div style={{ position: 'absolute', inset: 0, right: 'auto', width: `${pct}%`, background: '#5878bd' }} />
+          <div style={{ position: 'absolute', inset: 0, right: 'auto', width: `${pct}%`, background: T.border2 }} />
         )}
-        <div style={{
+        {pill ? (
+          <div style={{ position: 'absolute', inset: 0, padding: '0 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 16, fontWeight: 600 }}>
+            <span>{label}</span><span>{text}</span>
+          </div>
+        ) : <div style={{
           position: 'absolute', top: 3, bottom: 3, left: `clamp(2px, calc(${pct}% - 2px), calc(100% - 6px))`,
           width: 4, borderRadius: 2, background: '#fff', boxShadow: '0 0 0 1px rgba(0,0,0,0.5)',
-        }} />
+        }} />}
       </div>
     </div>
   );

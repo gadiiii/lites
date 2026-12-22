@@ -2,9 +2,8 @@ import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { useWebSocket } from './ws/useWebSocket.js';
 import TopBar from './components/TopBar.js';
 import NavTabs, { type View } from './components/NavTabs.js';
-import StageView from './components/StageView.js';
-import FixtureList from './components/FixtureList.js';
-import BottomPanel from './components/BottomPanel.js';
+import LivePage from './components/LivePage.js';
+import ConfirmHost from './components/ConfirmDialog.js';
 // Secondary views load on first visit — the live view (stage + controls)
 // is all that's needed to start running a show.
 const PresetsPage = lazy(() => import('./components/PresetsPage.js'));
@@ -17,6 +16,8 @@ import { useKeyboardShortcuts } from './ws/useKeyboardShortcuts.js';
 import { T } from './theme.js';
 import { useViewportClass } from './useViewport.js';
 
+const TITLES: Record<View, string> = { live: 'Live', presets: 'Presets', show: 'Show', settings: 'Setup', performer: 'Performer page' };
+
 type AuthState = 'checking' | 'login' | 'ok';
 
 export default function App() {
@@ -26,7 +27,6 @@ export default function App() {
   useKeyboardShortcuts(ws.send, activeView);
   const vp = useViewportClass();
   const compact = vp !== 'wide';
-  const [fixturesOpen, setFixturesOpen] = useState(false);
 
   // On mount: check whether auth is required and if stored token is valid
   useEffect(() => {
@@ -66,80 +66,46 @@ export default function App() {
     );
   }
 
+  const view = {
+    live: null,
+    presets: <PresetsPage ws={ws} />,
+    show: <ShowPage ws={ws} />,
+    settings: <SettingsPage ws={ws} />,
+    performer: <SimplePageAdmin ws={ws} />,
+  }[activeView];
+
   return (
     <div
       style={{
         display: 'flex',
-        flexDirection: 'column',
+        flexDirection: compact ? 'column' : 'row',
         width: '100%',
         height: '100%',
         background: T.bg,
         color: T.text,
         fontFamily: T.font,
-        fontSize: 14,
+        fontSize: 15,
         overflow: 'hidden',
         paddingTop: 'env(safe-area-inset-top)',
       }}
     >
-      <TopBar ws={ws} />
-      {!compact && <NavTabs activeView={activeView} onNavigate={setActiveView} />}
+      {!compact && <NavTabs ws={ws} activeView={activeView} onNavigate={setActiveView} />}
 
-      {activeView === 'live' && (compact ? (
-        // Phone / tablet: stage on top, controls below, fixture list slides over
-        <>
-          <div style={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative' }}>
-            <StageView ws={ws} onShowFixtures={() => setFixturesOpen(true)} />
-            {fixturesOpen && (
-              <>
-                <div
-                  onClick={() => setFixturesOpen(false)}
-                  style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 29 }}
-                />
-                <FixtureList ws={ws} drawer onClose={() => setFixturesOpen(false)} />
-              </>
-            )}
-          </div>
-          <BottomPanel ws={ws} stacked={vp === 'narrow'} />
-        </>
-      ) : (
-        <>
-          <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-            <StageView ws={ws} />
-            <FixtureList ws={ws} />
-          </div>
-          <BottomPanel ws={ws} />
-        </>
-      ))}
+      <main style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        {view ? (
+          <>
+            <TopBar ws={ws}><h1 style={{ margin: 0, fontSize: 26, fontWeight: 700, letterSpacing: '-0.015em' }}>{TITLES[activeView]}</h1></TopBar>
+            <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+              <Suspense fallback={null}>{view}</Suspense>
+            </div>
+          </>
+        ) : <LivePage ws={ws} />}
+      </main>
 
-      <Suspense fallback={<div style={{ flex: 1 }} />}>
-        {activeView === 'presets' && (
-          <div style={{ flex: 1, overflow: 'hidden' }}>
-            <PresetsPage ws={ws} />
-          </div>
-        )}
-
-        {activeView === 'show' && (
-          <div style={{ flex: 1, overflow: 'hidden' }}>
-            <ShowPage ws={ws} />
-          </div>
-        )}
-
-        {activeView === 'settings' && (
-          <div style={{ flex: 1, overflow: 'hidden' }}>
-            <SettingsPage ws={ws} />
-          </div>
-        )}
-
-        {activeView === 'performer' && (
-          <div style={{ flex: 1, overflow: 'hidden' }}>
-            <SimplePageAdmin ws={ws} />
-          </div>
-        )}
-      </Suspense>
-
-      {compact && <NavTabs bottom activeView={activeView} onNavigate={setActiveView} />}
+      {compact && <NavTabs bottom ws={ws} activeView={activeView} onNavigate={setActiveView} />}
 
       <ToastHost />
+      <ConfirmHost />
     </div>
   );
 }

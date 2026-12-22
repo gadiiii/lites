@@ -13,11 +13,13 @@ interface Props {
   max?: number;       // default 255
   onChange: (value: number) => void;
   color?: string;
-  width?: number;
+  width?: number | string;
   label?: string;     // accessible name
+  /** Big fader: the value sits in a badge at the top instead of a thumb line */
+  badge?: string;
 }
 
-export default function Fader({ value, max = 255, onChange, color = T.accent, width = 28, label }: Props) {
+export default function Fader({ value, max = 255, onChange, color = T.accent, width = 28, label, badge }: Props) {
   const trackRef = useRef<HTMLDivElement>(null);
   const last = useRef(value);
   last.current = value;
@@ -64,6 +66,7 @@ export default function Fader({ value, max = 255, onChange, color = T.accent, wi
       aria-valuemin={0}
       aria-valuemax={max}
       aria-valuenow={value}
+      aria-valuetext={badge}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onKeyDown={onKeyDown}
@@ -72,9 +75,9 @@ export default function Fader({ value, max = 255, onChange, color = T.accent, wi
         width,
         flex: 1,
         minHeight: 80,
-        borderRadius: T.radiusSm,
+        borderRadius: badge ? 18 : T.radiusSm,
         background: T.surface3,
-        border: `1px solid ${T.border2}`,
+        border: badge ? 0 : `1px solid ${T.border2}`,
         overflow: 'hidden',
         cursor: 'ns-resize',
         touchAction: 'none',
@@ -86,19 +89,23 @@ export default function Fader({ value, max = 255, onChange, color = T.accent, wi
         style={{
           position: 'absolute', left: 0, right: 0, bottom: 0,
           height: `${pct}%`,
-          background: color, opacity: 0.85,
+          background: color, opacity: badge ? 1 : 0.85,
         }}
       />
-      {/* Thumb line */}
-      <div
+      {badge ? (
+        <div style={{
+          position: 'absolute', left: 8, right: 8, top: 8, height: 36, borderRadius: 11, background: T.surface,
+          display: 'grid', placeItems: 'center', fontFamily: T.font, fontSize: 18, fontWeight: 700, color: T.text,
+        }}>{badge}</div>
+      ) : <div
         style={{
           position: 'absolute', left: 3, right: 3,
           bottom: `calc(${pct}% - 2px)`,
           height: 4, borderRadius: 2,
           background: value > 0 ? '#fff' : T.muted,
-          boxShadow: '0 0 4px rgba(0,0,0,0.6)',
+          boxShadow: '0 1px 4px rgba(0,0,0,0.6)',
         }}
-      />
+      />}
     </div>
   );
 }

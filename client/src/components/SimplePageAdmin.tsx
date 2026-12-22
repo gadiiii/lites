@@ -15,6 +15,9 @@ import { useShowStore } from '../store/useShowStore.js';
 import type { SimpleTile, SimpleTileType, SimplePageConfig } from '../types.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
 import { useViewportClass } from '../useViewport.js';
+import { ChevronDown, ChevronUp, Plus, Trash2 } from 'lucide-react';
+import PerformerTile from './PerformerTile.js';
+import looks from './looks.module.css';
 
 interface Props {
   ws: ReturnType<typeof useWebSocket>;
@@ -22,7 +25,7 @@ interface Props {
 
 const TILE_TYPES: { id: SimpleTileType; label: string; description: string }[] = [
   { id: 'preset',    label: 'Preset',    description: 'Recall a saved preset' },
-  { id: 'cuelistGo', label: 'Cue GO',   description: 'Advance a cuelist' },
+  { id: 'cuelistGo', label: 'Go',   description: 'Advance a cuelist' },
   { id: 'blackout',  label: 'Blackout',  description: 'Toggle blackout' },
   { id: 'flash',     label: 'Flash',     description: 'Bump all fixtures to full' },
   { id: 'scene',     label: 'Scene',     description: 'Set specific fixture values' },
@@ -48,8 +51,7 @@ function newTile(order: number): SimpleTile {
   return {
     id: Math.random().toString(36).slice(2, 10),
     type: 'preset',
-    label: 'New tile',
-    color: PRESET_COLORS[order % PRESET_COLORS.length],
+    label: 'New button',
     order,
   };
 }
@@ -63,7 +65,7 @@ function QrDisplay({ url }: { url: string }) {
       QRCode.toCanvas(canvasRef.current, url, {
         width: 112,
         margin: 1,
-        color: { dark: '#ffffff', light: '#1a1a1a' },
+        color: { dark: '#000000', light: '#ffffff' },
       }).catch(() => {/* ignore */});
     }
   }, [url]);
@@ -132,7 +134,7 @@ export default function SimplePageAdmin({ ws }: Props) {
     ? `${lan.ips[Math.min(ipIdx, lan.ips.length - 1)]}:${lan.port}`
     : window.location.host;
   const simpleUrl = `${window.location.protocol}//${host}/simple`;
-  const phone = useViewportClass() === 'narrow';
+  const phone = useViewportClass() !== 'wide'; // stacked: settings, editor, preview
 
   return (
     <div style={{ display: 'flex', flexDirection: phone ? 'column' : 'row', height: '100%', overflow: phone ? 'auto' : 'hidden', fontFamily: T.font }}>
@@ -142,8 +144,6 @@ export default function SimplePageAdmin({ ws }: Props) {
 
         {/* Header */}
         <div style={{ padding: '14px 16px', borderBottom: `1px solid ${T.border}`, flexShrink: 0 }}>
-          <div style={{ fontWeight: 700, fontSize: 14, color: T.text, marginBottom: 12 }}>Performer page</div>
-
           {/* Performer URL + QR code */}
           <div style={{
             background: T.surface2,
@@ -156,9 +156,9 @@ export default function SimplePageAdmin({ ws }: Props) {
             alignItems: 'flex-start',
           }}>
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 12, fontFamily: T.font, color: T.dim, marginBottom: 3, }}>Performer URL</div>
+              <div style={{ fontSize: 13, fontFamily: T.font, color: T.dim, marginBottom: 3, }}>Address</div>
               <a href={simpleUrl} target="_blank" rel="noreferrer"
-                style={{ display: 'block', fontSize: 13, fontFamily: T.font, color: T.text, textDecoration: 'none', wordBreak: 'break-all' }}>
+                style={{ display: 'block', fontSize: 14, fontFamily: T.font, color: T.text, textDecoration: 'none', wordBreak: 'break-all' }}>
                 {simpleUrl}
               </a>
               {isLoopback && lan && lan.ips.length > 1 && (
@@ -166,12 +166,12 @@ export default function SimplePageAdmin({ ws }: Props) {
                   value={ipIdx}
                   onChange={(e) => setIpIdx(Number(e.target.value))}
                   aria-label="Network address"
-                  style={{ display: 'block', marginTop: 6, background: T.surface, color: T.text, border: `1px solid ${T.border2}`, borderRadius: T.radiusSm, fontFamily: T.font, fontSize: 12, padding: '3px 6px' }}
+                  style={{ display: 'block', marginTop: 6, background: T.surface, color: T.text, border: `1px solid ${T.border2}`, borderRadius: T.radiusSm, fontFamily: T.font, fontSize: 13, padding: '3px 6px' }}
                 >
                   {lan.ips.map((ip, i) => <option key={ip} value={i}>{ip}</option>)}
                 </select>
               )}
-              <div style={{ fontSize: 12, color: T.dim, marginTop: 6 }}>
+              <div style={{ fontSize: 13, color: T.dim, marginTop: 6 }}>
                 {isLoopback && !lan?.ips.length
                   ? 'No network found. Connect this computer to Wi-Fi to use a phone'
                   : 'Scan to open on a phone or tablet on the same network'}
@@ -218,8 +218,8 @@ export default function SimplePageAdmin({ ws }: Props) {
         {/* Tile list */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '8px 12px' }}>
           {sorted.length === 0 && (
-            <div style={{ color: T.dim, fontSize: 13, textAlign: 'center', marginTop: 24 }}>
-              No tiles yet. Click + Add tile.
+            <div style={{ color: T.dim, fontSize: 14, textAlign: 'center', marginTop: 24 }}>
+              No buttons yet.
             </div>
           )}
           {sorted.map((tile, idx) => (
@@ -234,20 +234,20 @@ export default function SimplePageAdmin({ ws }: Props) {
                 marginBottom: 4,
                 borderRadius: T.radiusSm,
                 border: `1px solid ${editing === tile.id ? T.select : T.border}`,
-                background: editing === tile.id ? 'rgba(255,204,0,0.05)' : T.surface2,
+                background: editing === tile.id ? T.selectDim : T.surface2,
                 cursor: 'pointer',
               }}
             >
               {/* Color dot */}
-              <div style={{ width: 14, height: 14, borderRadius: 3, background: tile.color ?? T.muted, flexShrink: 0 }} />
+              <div style={{ width: 14, height: 14, borderRadius: '50%', background: tile.color ?? 'transparent', flexShrink: 0 }} />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 13, color: T.text, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tile.label}</div>
-                <div style={{ fontSize: 12, color: T.dim, fontFamily: T.font }}>{tile.type}</div>
+                <div style={{ fontSize: 14, color: T.text, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tile.label}</div>
+                <div style={{ fontSize: 13, color: T.dim, fontFamily: T.font }}>{TILE_TYPES.find((t) => t.id === tile.type)?.label}</div>
               </div>
               {/* Move up/down */}
-              <Btn size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); moveTile(tile.id, -1); }} disabled={idx === 0} style={{ padding: '2px 5px' }}>▲</Btn>
-              <Btn size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); moveTile(tile.id, 1); }} disabled={idx === sorted.length - 1} style={{ padding: '2px 5px' }}>▼</Btn>
-              <Btn size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); deleteTile(tile.id); }} style={{ padding: '2px 5px', color: T.danger }}>✕</Btn>
+              <Btn size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); moveTile(tile.id, -1); }} disabled={idx === 0} style={{ padding: '2px 5px' }} aria-label="Move up"><ChevronUp size={18} /></Btn>
+              <Btn size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); moveTile(tile.id, 1); }} disabled={idx === sorted.length - 1} style={{ padding: '2px 5px' }} aria-label="Move down"><ChevronDown size={18} /></Btn>
+              <Btn size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); deleteTile(tile.id); }} style={{ padding: '2px 5px', color: T.danger }} aria-label="Delete button"><Trash2 size={17} /></Btn>
             </div>
           ))}
         </div>
@@ -258,12 +258,12 @@ export default function SimplePageAdmin({ ws }: Props) {
             variant="ghost"
             onClick={addTile}
             style={{ width: '100%', justifyContent: 'center', border: `1px dashed ${T.border2}`, color: T.textSub }}
-          >+ Add tile</Btn>
+          ><Plus size={18} />Add button</Btn>
         </div>
       </div>
 
       {/* ── Middle: tile editor ──────────────────────────────────────────── */}
-      <div style={{ width: 280, minWidth: 280, borderRight: `1px solid ${T.border}`, overflowY: 'auto', padding: '16px 14px' }}>
+      <div style={{ width: phone ? '100%' : 270, flexShrink: 0, borderRight: phone ? 'none' : `1px solid ${T.border}`, overflowY: phone ? 'visible' : 'auto', padding: '16px 14px' }}>
         {editingTile ? (
           <TileEditor
             tile={editingTile}
@@ -272,25 +272,20 @@ export default function SimplePageAdmin({ ws }: Props) {
             onChange={(changes) => updateTile(editingTile.id, changes)}
           />
         ) : (
-          <div style={{ color: T.dim, fontSize: 13, marginTop: 24, textAlign: 'center' }}>
-            Select a tile to edit it.
+          <div style={{ color: T.dim, fontSize: 14, marginTop: 24, textAlign: 'center' }}>
+            Pick a button to edit it.
           </div>
         )}
       </div>
 
       {/* ── Right: live preview ──────────────────────────────────────────── */}
-      <div style={{ flex: 1, overflowY: 'auto', background: T.bg, padding: 20 }}>
-        <div style={{ fontSize: 12, fontFamily: T.font, color: T.dim, marginBottom: 12, }}>
-          Preview
+      <div style={{ flex: phone ? 'none' : 1, minWidth: 0, overflowY: phone ? 'visible' : 'auto', padding: 20 }}>
+        <div style={{ fontSize: 13, fontFamily: T.font, color: T.dim, marginBottom: 12, }}>
+          Preview. Tap a button to edit it.
         </div>
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: `repeat(${config.columns}, 1fr)`,
-          gap: 10,
-          maxWidth: 480,
-        }}>
+        <div className={looks.grid} style={{ gridTemplateColumns: `repeat(${config.columns}, minmax(0, 1fr))`, maxWidth: 720 }}>
           {sorted.map((tile) => (
-            <PreviewTile key={tile.id} tile={tile} />
+            <PerformerTile key={tile.id} tile={tile} send={ws.send} editing={editing === tile.id} onSelect={() => setEditing(tile.id)} />
           ))}
         </div>
       </div>
@@ -311,7 +306,7 @@ interface TileEditorProps {
 function TileEditor({ tile, presets, cuelists, onChange }: TileEditorProps) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div style={{ fontWeight: 700, fontSize: 13, color: T.text }}>Edit tile</div>
+      <div style={{ fontWeight: 700, fontSize: 14, color: T.text }}>Edit button</div>
 
       {/* Label */}
       <div>
@@ -328,7 +323,7 @@ function TileEditor({ tile, presets, cuelists, onChange }: TileEditorProps) {
           style={{ width: '100%', boxSizing: 'border-box' }}
         >
           {TILE_TYPES.map((t) => (
-            <option key={t.id} value={t.id}>{t.label} — {t.description}</option>
+            <option key={t.id} value={t.id}>{t.label}: {t.description.toLowerCase()}</option>
           ))}
         </Select>
       </div>
@@ -342,7 +337,7 @@ function TileEditor({ tile, presets, cuelists, onChange }: TileEditorProps) {
             onChange={(e) => onChange({ presetId: e.target.value })}
             style={{ width: '100%', boxSizing: 'border-box' }}
           >
-            <option value="">— select —</option>
+            <option value="">Choose one</option>
             {Object.values(presets).map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
@@ -359,7 +354,7 @@ function TileEditor({ tile, presets, cuelists, onChange }: TileEditorProps) {
             onChange={(e) => onChange({ cuelistId: e.target.value })}
             style={{ width: '100%', boxSizing: 'border-box' }}
           >
-            <option value="">— select —</option>
+            <option value="">Choose one</option>
             {Object.values(cuelists).map((c) => (
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}
@@ -386,14 +381,16 @@ function TileEditor({ tile, presets, cuelists, onChange }: TileEditorProps) {
 
       {/* Color */}
       <div>
-        <Label>Button color</Label>
+        <Label>{tile.type === 'flash' ? 'Button color' : 'Color label'}</Label>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
           {PRESET_COLORS.map((c) => (
             <button
               key={c}
+              aria-label={`Color ${c}`}
+              aria-pressed={tile.color === c}
               onClick={() => onChange({ color: c })}
               style={{
-                width: 24, height: 24,
+                width: 36, height: 36, minWidth: 0, minHeight: 0,
                 borderRadius: 4,
                 background: c,
                 border: tile.color === c ? `2px solid ${T.text}` : '2px solid transparent',
@@ -402,6 +399,7 @@ function TileEditor({ tile, presets, cuelists, onChange }: TileEditorProps) {
               }}
             />
           ))}
+          <Btn onClick={() => onChange({ color: undefined })} aria-pressed={!tile.color}>None</Btn>
         </div>
         <Input
           type="text"
@@ -414,37 +412,3 @@ function TileEditor({ tile, presets, cuelists, onChange }: TileEditorProps) {
     </div>
   );
 }
-
-// ── Preview tile ──────────────────────────────────────────────────────────────
-
-function PreviewTile({ tile }: { tile: SimpleTile }) {
-  const bg = tile.color ?? '#333';
-  return (
-    <div style={{
-      aspectRatio: '1',
-      background: bg,
-      borderRadius: 12,
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: 10,
-      cursor: 'default',
-      opacity: 0.9,
-    }}>
-      <div style={{
-        fontSize: tile.type === 'blackout' ? 22 : tile.type === 'flash' ? 22 : 13,
-        fontWeight: 700,
-        color: '#fff',
-        textAlign: 'center',
-        textShadow: '0 1px 3px rgba(0,0,0,0.5)',
-        wordBreak: 'break-word',
-        lineHeight: 1.2,
-      }}>
-        {tile.label}
-      </div>
-    </div>
-  );
-}
-
-// (shared style constants removed — using ui.tsx primitives instead)

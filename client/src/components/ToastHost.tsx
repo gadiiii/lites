@@ -25,14 +25,15 @@ export default function ToastHost() {
     <div
       style={{
         position: 'fixed',
-        right: 16,
-        bottom: 16,
+        left: '50%',
+        transform: 'translateX(-50%)',
+        bottom: 'calc(140px + env(safe-area-inset-bottom))', // clear of Go and the tabs
         zIndex: 2000, // above OflSearchModal's 1000
         display: 'flex',
         flexDirection: 'column',
         gap: 8,
         pointerEvents: 'none',
-        maxWidth: 360,
+        width: 'min(360px, calc(100vw - 32px))',
       }}
     >
       {toasts.map((toast) => (
@@ -63,7 +64,7 @@ function ToastItem({ toast }: { toast: Toast }) {
         boxShadow: T.shadow.md,
         padding: '10px 14px',
         fontFamily: T.font,
-        fontSize: 13,
+        fontSize: 14,
         color: T.text,
         lineHeight: 1.4,
       }}

@@ -1,0 +1,58 @@
+/* App frame: side rail, bottom tabs, top bar */
+.rail {
+  width: calc(92px + env(safe-area-inset-left)); flex-shrink: 0; display: flex; flex-direction: column; gap: 6px;
+  padding: 16px 8px calc(12px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left));
+  background: var(--surface); overflow-y: auto; scrollbar-width: none;
+}
+.logo {
+  margin: 0 0 12px; min-height: 36px; display: flex; align-items: center; justify-content: center; gap: 7px;
+  font-size: 21px; font-weight: 700; letter-spacing: -0.02em;
+}
+.tab {
+  width: 76px; height: 66px; flex-shrink: 0; padding: 0; border: 0; border-radius: 14px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+  background: transparent; color: var(--muted); font: 600 14px var(--font);
+}
+.tab[aria-current] { background: var(--action); color: var(--onLight); }
+.spacer { flex: 1; }
+
+.bottom {
+  display: flex; flex-shrink: 0; padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+  background: var(--surface); border-top: 1px solid var(--border);
+}
+.bottom .tab { flex: 1; width: auto; min-width: 0; height: 54px; font-size: 13px; }
+
+@media (max-height: 499px) {
+  .floating > :global(.lites-tap) { display: none !important; } /* beats its inline style */
+  .rail { padding-top: 6px; padding-bottom: 6px; gap: 2px; }
+  .rail .logo { display: none; }
+  .rail .tab { height: 48px; gap: 2px; font-size: 13px; }
+}
+
+.bar {
+  display: flex; align-items: center; gap: 8px; flex-shrink: 0; min-height: 76px; padding: 12px 20px;
+  padding-right: calc(20px + env(safe-area-inset-right));
+}
+.floating { position: absolute; left: 0; right: 0; top: 0; z-index: 5; pointer-events: none; }
+.floating > * { pointer-events: auto; }
+.left { flex: 1; min-width: 0; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+.floating > .left { pointer-events: none; }
+.floating > .left > * { pointer-events: auto; }
+.master { width: 200px; flex-shrink: 1; min-width: 130px; }
+.pill {
+  height: 52px; padding: 0 20px; flex-shrink: 0; border: 0; border-radius: 26px; cursor: pointer; white-space: nowrap;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  background: var(--surface2); color: var(--text); font: 600 16px var(--font);
+}
+.round { width: 52px; padding: 0; }
+.group { background: rgba(0, 0, 0, 0.55); box-shadow: inset 0 0 0 1px var(--border2); }
+.group[aria-pressed='true'] { background: var(--action); color: var(--onLight); box-shadow: none; }
+.blackout { min-width: 132px; background: var(--dangerDim); color: var(--danger); font-weight: 700; }
+.blackout[aria-pressed='true'] { background: var(--dangerBg); color: #fff; }
+.offline { background: var(--dangerDim); color: var(--danger); }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--success); }
+.dotOff { background: var(--danger); }
+
+.barNarrow { min-height: 64px; padding: 6px 12px; }
+.barNarrow .master { flex: 1; width: auto; }
+.barNarrow .blackout { min-width: 104px; padding: 0 14px; }

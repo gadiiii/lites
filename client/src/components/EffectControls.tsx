@@ -29,7 +29,7 @@ export function Chip({ on, children, ...rest }: { on: boolean } & React.ButtonHT
       style={{
         minHeight: coarse ? 40 : 28, padding: '0 12px', borderRadius: T.radiusSm,
         border: `1px solid ${on ? T.select : T.border2}`, background: on ? T.selectDim : 'transparent',
-        color: on ? T.text : T.textSub, fontFamily: T.font, fontSize: 13, fontWeight: 500, cursor: 'pointer',
+        color: on ? T.text : T.textSub, fontFamily: T.font, fontSize: 14, fontWeight: 500, cursor: 'pointer',
       }}
     >
       {children}
@@ -65,7 +65,7 @@ export function FixturePicker({ template, selected, onChange }: {
   const needs = template.kind === 'hue' ? 'red, green and blue' : template.kind === 'move' ? 'pan or tilt' : template.param;
 
   if (usable.length === 0) {
-    return <Group title="Fixtures"><div style={{ fontSize: 13, color: T.muted }}>No fixture in this show has {needs}.</div></Group>;
+    return <Group title="Fixtures"><div style={{ fontSize: 14, color: T.muted }}>No fixture in this show has {needs}.</div></Group>;
   }
   const groupChips = Object.values(groups)
     .map((g) => ({ g, ids: g.fixtureIds.filter((id) => usableIds.has(id)) }))
@@ -86,7 +86,7 @@ export function FixturePicker({ template, selected, onChange }: {
           );
         })}
       </Row>
-      {hidden > 0 && <div style={{ fontSize: 12, color: T.muted }}>{hidden} not shown: no {needs}.</div>}
+      {hidden > 0 && <div style={{ fontSize: 13, color: T.muted }}>{hidden} not shown: no {needs}.</div>}
     </Group>
   );
 }
@@ -138,7 +138,7 @@ export function EffectControls({ template: t, options: o, onChange }: {
         </Row>
         {sync ? (
           <>
-            <div style={{ fontSize: 13, color: T.muted }}>One cycle every</div>
+            <div style={{ fontSize: 14, color: T.muted }}>One cycle every</div>
             <Row>{BEATS.map((b) => <Chip key={b.mult} on={mult === b.mult} onClick={() => onChange({ tempoMultiplier: b.mult })}>{b.label}</Chip>)}</Row>
           </>
         ) : (
@@ -157,7 +157,7 @@ export function EffectControls({ template: t, options: o, onChange }: {
       {kind === 'move' && (
         <Group title="Movement">
           <Slider label="Size" value={o.size ?? t.size ?? 25} max={100} display={`${o.size ?? t.size ?? 25}%`} onChange={(size) => onChange({ size })} />
-          <div style={{ fontSize: 12, color: T.muted }}>Moves around where each fixture is aimed now.</div>
+          <div style={{ fontSize: 13, color: T.muted }}>Moves around where each fixture is aimed now.</div>
         </Group>
       )}
       {kind === 'param' && (

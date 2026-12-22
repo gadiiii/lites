@@ -1,364 +1,156 @@
-import React, { useState, useMemo } from 'react';
-import { T } from '../theme.js';
-import { Btn, Input, Badge, EmptyState } from '../ui.js';
+/** Presets: tap a picture to put that look on stage. */
+import React, { useMemo, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
+import * as Menu from '@radix-ui/react-dropdown-menu';
+import { Ellipsis, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useShowStore } from '../store/useShowStore.js';
 import type { Preset } from '../types.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
+import type { LookValues } from '../look.js';
+import { confirmAction } from './ConfirmDialog.js';
+import LookTile, { useIsLive, useLookPicture } from './LookTile.js';
+import css from './looks.module.css';
+import overlay from './overlay.module.css';
 
-interface Props { ws: ReturnType<typeof useWebSocket>; }
+type Ws = ReturnType<typeof useWebSocket>;
+type Scope = 'all' | 'selected' | 'custom';
+/** What the dialog is for: a new look, or one that exists */
+type Editing = { mode: 'save' } | { mode: 'update' | 'rename'; preset: Preset };
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+function PresetTile({ preset, ws, onEdit }: { preset: Preset; ws: Ws; onEdit: (e: Editing) => void }) {
+  const picture = useLookPicture(preset.values);
+  const live = useIsLive(preset.values);
+  const total = useShowStore((s) => Object.keys(s.fixtures).length);
+  const count = Object.keys(preset.values).length;
 
-function fixtureSwatch(params: { red?: number; green?: number; blue?: number; dimmer?: number }): string {
-  const d = (params.dimmer ?? 255) / 255;
-  const r = Math.round((params.red ?? 0) * d);
-  const g = Math.round((params.green ?? 0) * d);
-  const b = Math.round((params.blue ?? 0) * d);
-  return `rgb(${r},${g},${b})`;
-}
-
-// ── PresetCard ────────────────────────────────────────────────────────────────
-
-function PresetCard({
-  preset,
-  fixtures,
-  onRecall,
-  onDelete,
-  onRename,
-  onUpdate,
-}: {
-  preset: Preset;
-  fixtures: Record<string, { name: string }>;
-  onRecall: () => void;
-  onDelete: () => void;
-  onRename: (name: string) => void;
-  onUpdate: () => void;
-}) {
-  const [hovered, setHovered] = useState(false);
-  const [renaming, setRenaming] = useState(false);
-  const [nameInput, setNameInput] = useState(preset.name);
-
-  const swatches = useMemo(() => {
-    return Object.entries(preset.values)
-      .slice(0, 6)
-      .map(([id, params]) => ({
-        id,
-        color: fixtureSwatch(params as { red?: number; green?: number; blue?: number; dimmer?: number }),
-        name: fixtures[id]?.name ?? id,
-      }));
-  }, [preset.values, fixtures]);
-
-  const date = new Date(preset.createdAt).toLocaleDateString(undefined, {
-    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-  });
-
-  const fixtureCount = Object.keys(preset.values).length;
-
-  if (renaming) {
-    return (
-      <div style={{
-        background: T.surface,
-        border: `1px solid ${T.select}`,
-        borderRadius: T.radius,
-        padding: 14,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 8,
-      }}>
-        <input
-          autoFocus
-          value={nameInput}
-          onChange={(e) => setNameInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') { onRename(nameInput); setRenaming(false); }
-            if (e.key === 'Escape') setRenaming(false);
-          }}
-          style={{
-            background: T.surface2,
-            border: `1px solid ${T.border2}`,
-            borderRadius: T.radiusSm,
-            color: T.text,
-            fontFamily: T.font,
-            fontSize: 14,
-            padding: '4px 8px',
-            outline: 'none',
-          }}
-        />
-        <div style={{ display: 'flex', gap: 6 }}>
-          <button
-            onClick={() => { onRename(nameInput); setRenaming(false); }}
-            style={{ padding: '3px 10px', borderRadius: T.radiusSm, border: `1px solid ${T.action}`, background: T.action, color: T.onLight, fontFamily: T.font, fontSize: 12, cursor: 'pointer' }}
-          >Save</button>
-          <button
-            onClick={() => setRenaming(false)}
-            style={{ padding: '3px 10px', borderRadius: T.radiusSm, border: `1px solid ${T.border}`, background: 'none', color: T.muted, fontFamily: T.font, fontSize: 12, cursor: 'pointer' }}
-          >Cancel</button>
-        </div>
-      </div>
-    );
-  }
+  const remove = async () => {
+    if (await confirmAction({ title: `Delete ${preset.name}?`, body: 'Performer buttons that use it stop working.', action: 'Delete preset', danger: true })) {
+      ws.send({ type: 'deletePreset', presetId: preset.id });
+    }
+  };
 
   return (
-    <div
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        background: T.surface,
-        border: `1px solid ${hovered ? T.border2 : T.border}`,
-        borderRadius: T.radius,
-        padding: 14,
-        cursor: 'default',
-        transition: 'border-color 0.15s',
-        position: 'relative',
-        minHeight: 100,
-      }}
-    >
-      {/* Color swatches */}
-      <div style={{ display: 'flex', gap: 4, marginBottom: 10, flexWrap: 'wrap' }}>
-        {swatches.map((s) => (
-          <div
-            key={s.id}
-            title={s.name}
-            style={{
-              width: 22, height: 22,
-              borderRadius: 4,
-              background: s.color,
-              border: `1px solid ${T.border}`,
-              flexShrink: 0,
-            }}
-          />
-        ))}
-        {fixtureCount > 6 && (
-          <div style={{ width: 22, height: 22, borderRadius: 4, background: T.surface2, border: `1px solid ${T.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, color: T.dim }}>
-            +{fixtureCount - 6}
-          </div>
-        )}
-      </div>
-
-      {/* Name + meta */}
-      <div style={{ fontWeight: 500, fontSize: 14, color: T.text, marginBottom: 2 }}>{preset.name}</div>
-      <div style={{ fontSize: 12, color: T.dim, fontFamily: T.font }}>
-        {fixtureCount} fixture{fixtureCount !== 1 ? 's' : ''}, {date}
-      </div>
-
-      {/* Hover actions */}
-      {hovered && (
-        <div style={{
-          position: 'absolute',
-          bottom: 10,
-          right: 10,
-          display: 'flex',
-          gap: 4,
-        }}>
-          <button
-            onClick={onRecall}
-            title="Apply this preset to fixtures"
-            style={{ padding: '3px 10px', borderRadius: T.radiusSm, border: `1px solid ${T.action}`, background: T.action, color: T.onLight, fontFamily: T.font, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
-          >Recall</button>
-          <button
-            onClick={onUpdate}
-            title="Update stored values from current live state"
-            style={{ padding: '3px 8px', borderRadius: T.radiusSm, border: `1px solid ${T.border}`, background: 'none', color: T.muted, fontFamily: T.font, fontSize: 12, cursor: 'pointer' }}
-          >Update</button>
-          <button
-            onClick={() => { setNameInput(preset.name); setRenaming(true); }}
-            style={{ padding: '3px 8px', borderRadius: T.radiusSm, border: `1px solid ${T.border}`, background: 'none', color: T.muted, fontFamily: T.font, fontSize: 12, cursor: 'pointer' }}
-          >Rename</button>
-          <button
-            onClick={onDelete}
-            style={{ padding: '3px 8px', borderRadius: T.radiusSm, border: `1px solid ${T.border}`, background: 'none', color: T.danger, fontFamily: T.font, fontSize: 12, cursor: 'pointer' }}
-          >Del</button>
-        </div>
-      )}
+    <div className={`${css.wrap} ${css.withMenu}`}>
+      <LookTile
+        name={preset.name} picture={picture} live={live}
+        sub={live ? 'On stage' : count < total ? `${count} of ${total} lights` : undefined}
+        onClick={() => ws.send({ type: 'recallPreset', presetId: preset.id })}
+      />
+      <Menu.Root>
+        <Menu.Trigger className={css.menuBtn} aria-label={`Options for ${preset.name}`}><Ellipsis size={22} aria-hidden /></Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Content className={overlay.menu} align="end" sideOffset={6} collisionPadding={12}>
+            <Menu.Item className={overlay.item} onSelect={() => onEdit({ mode: 'update', preset })}><RefreshCw size={19} />Replace with stage</Menu.Item>
+            <Menu.Item className={overlay.item} onSelect={() => onEdit({ mode: 'rename', preset })}><Pencil size={19} />Rename</Menu.Item>
+            <Menu.Separator className={overlay.separator} />
+            <Menu.Item className={`${overlay.item} ${overlay.danger}`} onSelect={() => void remove()}><Trash2 size={19} />Delete</Menu.Item>
+          </Menu.Content>
+        </Menu.Portal>
+      </Menu.Root>
     </div>
   );
 }
 
-// ── Scope mode types ──────────────────────────────────────────────────────────
-
-type ScopeMode = 'all' | 'selected' | 'custom';
-
-// ── Main page ─────────────────────────────────────────────────────────────────
-
-export default function PresetsPage({ ws }: Props) {
-  const presets = useShowStore((s) => s.presets);
+function PresetDialog({ editing, ws, onClose }: { editing: Editing; ws: Ws; onClose: () => void }) {
   const fixtures = useShowStore((s) => s.fixtures);
-  const selectedFixtureId = useShowStore((s) => s.selectedFixtureIds[0] ?? null);
+  const live = useShowStore((s) => s.fixtureParams);
+  const selection = useShowStore((s) => s.selectedFixtureIds);
+  const ids = Object.keys(fixtures);
+  const selected = selection.filter((id) => fixtures[id]);
 
-  const [presetName, setPresetName] = useState('');
-  const [scopeMode, setScopeMode] = useState<ScopeMode>('all');
-  const [customIds, setCustomIds] = useState<Set<string>>(new Set());
+  const old = editing.mode === 'save' ? null : editing.preset;
+  // Replacing starts from the lights the preset already covers
+  const covered = old ? Object.keys(old.values).filter((id) => fixtures[id]) : [];
+  const [name, setName] = useState(old?.name ?? '');
+  const [scope, setScope] = useState<Scope>(covered.length > 0 && covered.length < ids.length ? 'custom' : 'all');
+  const [custom, setCustom] = useState(() => new Set(covered));
 
-  const sortedPresets = useMemo(
-    () => Object.values(presets).sort((a, b) => b.createdAt - a.createdAt),
-    [presets]
+  const fixtureIds = scope === 'all' ? ids : scope === 'selected' ? selected : ids.filter((id) => custom.has(id));
+  const values: LookValues = Object.fromEntries(fixtureIds.filter((id) => live[id]).map((id) => [id, live[id]]));
+  const picture = useLookPicture(values);
+  const ready = editing.mode === 'update' ? fixtureIds.length > 0 : name.trim() !== '' && (editing.mode === 'rename' || fixtureIds.length > 0);
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ready) return;
+    if (editing.mode === 'save') ws.send({ type: 'savePreset', name: name.trim(), fixtureIds });
+    else if (editing.mode === 'update') ws.send({ type: 'updatePreset', presetId: editing.preset.id, fixtureIds });
+    else ws.send({ type: 'renamePreset', presetId: editing.preset.id, name: name.trim() });
+    onClose();
+  };
+
+  const scopes: [Scope, string][] = [['all', 'All'], ['selected', `Selected (${selected.length})`], ['custom', 'Choose']];
+  return (
+    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className={overlay.scrim} />
+        <Dialog.Content className={overlay.dialog} aria-describedby={undefined}>
+          <form onSubmit={submit}>
+            <Dialog.Title className={overlay.title}>
+              {editing.mode === 'save' ? 'Save this look' : editing.mode === 'rename' ? 'Rename preset' : `Replace ${old?.name} with this?`}
+            </Dialog.Title>
+            {editing.mode !== 'rename' && <div className={css.preview} style={{ background: picture }} />}
+            {editing.mode !== 'update' && (
+              <label className={css.field}>
+                Name
+                <input className={css.input} autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
+              </label>
+            )}
+            {editing.mode !== 'rename' && (
+              <>
+                <div className={css.field}>Lights to include</div>
+                <div className={css.scope}>
+                  {scopes.map(([id, label]) => (
+                    <button key={id} type="button" aria-pressed={scope === id} disabled={id === 'selected' && selected.length === 0} onClick={() => setScope(id)}>{label}</button>
+                  ))}
+                </div>
+                {scope === 'custom' && (
+                  <div className={css.picks}>
+                    {ids.map((id) => (
+                      <label key={id}>
+                        <input
+                          type="checkbox" checked={custom.has(id)}
+                          onChange={(e) => {
+                            const next = new Set(custom);
+                            if (e.target.checked) next.add(id); else next.delete(id);
+                            setCustom(next);
+                          }}
+                        />
+                        {fixtures[id].name}
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+            <div className={overlay.actions}>
+              <Dialog.Close className={overlay.btn} type="button">Cancel</Dialog.Close>
+              <button className={`${overlay.btn} ${overlay.confirm}`} disabled={!ready}>
+                {editing.mode === 'save' ? 'Save look' : editing.mode === 'rename' ? 'Rename' : 'Replace'}
+              </button>
+            </div>
+          </form>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
+}
 
-  /** Resolve the effective fixtureIds for save/update based on current scope */
-  const resolveScopeIds = (): string[] | undefined => {
-    if (scopeMode === 'all') return undefined;
-    if (scopeMode === 'selected') return selectedFixtureId ? [selectedFixtureId] : undefined;
-    return customIds.size > 0 ? Array.from(customIds) : undefined;
-  };
-
-  const handleSave = () => {
-    if (!presetName.trim()) return;
-    const fixtureIds = resolveScopeIds();
-    ws.send({ type: 'savePreset', name: presetName.trim(), fixtureIds });
-    setPresetName('');
-  };
-
-  const handleUpdate = (presetId: string) => {
-    const fixtureIds = resolveScopeIds();
-    ws.send({ type: 'updatePreset', presetId, fixtureIds });
-  };
-
-  const toggleCustomId = (id: string, checked: boolean) => {
-    setCustomIds((prev) => {
-      const s = new Set(prev);
-      if (checked) s.add(id); else s.delete(id);
-      return s;
-    });
-  };
-
-  const SCOPE_LABELS: { id: ScopeMode; label: string }[] = [
-    { id: 'all',      label: 'All' },
-    { id: 'selected', label: 'Selected' },
-    { id: 'custom',   label: 'Custom' },
-  ];
+export default function PresetsPage({ ws }: { ws: Ws }) {
+  const presets = useShowStore((s) => s.presets);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const sorted = useMemo(() => Object.values(presets).sort((a, b) => b.createdAt - a.createdAt), [presets]);
 
   return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-
-      {/* ── Save / scope toolbar ─────────────────────────────────────────────── */}
-      <div style={{
-        padding: '12px 20px',
-        borderBottom: `1px solid ${T.border}`,
-        display: 'flex',
-        alignItems: 'flex-start',
-        gap: 12,
-        background: T.surface,
-        flexShrink: 0,
-        flexWrap: 'wrap',
-      }}>
-        <input
-          value={presetName}
-          onChange={(e) => setPresetName(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') handleSave(); }}
-          placeholder="Preset name…"
-          style={{
-            background: T.surface2,
-            border: `1px solid ${T.border2}`,
-            borderRadius: T.radiusSm,
-            color: T.text,
-            fontFamily: T.font,
-            fontSize: 14,
-            padding: '6px 10px',
-            width: 180,
-            outline: 'none',
-          }}
-        />
-
-        {/* Scope mode selector */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div style={{ display: 'flex', gap: 0, borderRadius: T.radiusSm, border: `1px solid ${T.border}`, overflow: 'hidden' }}>
-            {SCOPE_LABELS.map(({ id, label }) => (
-              <button
-                key={id}
-                onClick={() => setScopeMode(id)}
-                style={{
-                  background: scopeMode === id ? T.surface2 : 'none',
-                  border: 'none',
-                  borderRight: `1px solid ${T.border}`,
-                  color: scopeMode === id ? T.text : T.muted,
-                  fontFamily: T.font,
-                  fontSize: 12,
-                  padding: '4px 10px',
-                  cursor: 'pointer',
-                }}
-              >{label}</button>
-            ))}
-          </div>
-
-          {/* Custom fixture picker */}
-          {scopeMode === 'custom' && (
-            <div style={{
-              maxHeight: 110,
-              overflowY: 'auto',
-              border: `1px solid ${T.border}`,
-              borderRadius: T.radiusSm,
-              padding: '4px 8px',
-              background: T.surface2,
-              minWidth: 160,
-            }}>
-              {Object.values(fixtures).map((f) => (
-                <label
-                  key={f.id}
-                  style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '3px 0', cursor: 'pointer' }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={customIds.has(f.id)}
-                    onChange={(e) => toggleCustomId(f.id, e.target.checked)}
-                    style={{ accentColor: T.select }}
-                  />
-                  <span style={{ fontSize: 13, color: T.text, userSelect: 'none' }}>{f.name}</span>
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <button
-          onClick={handleSave}
-          disabled={!presetName.trim()}
-          style={{
-            background: presetName.trim() ? T.action : T.surface2,
-            border: 'none',
-            borderRadius: T.radiusSm,
-            color: presetName.trim() ? T.onLight : T.dim,
-            fontFamily: T.font,
-            fontSize: 13,
-            fontWeight: 600,
-            padding: '6px 16px',
-            cursor: presetName.trim() ? 'pointer' : 'not-allowed',
-            alignSelf: 'flex-start',
-          }}
-        >Save state</button>
-
-        <div style={{ marginLeft: 'auto', color: T.dim, fontSize: 12, fontFamily: T.font, alignSelf: 'center' }}>
-          {sortedPresets.length} preset{sortedPresets.length !== 1 ? 's' : ''}
-        </div>
+    <>
+      <div className={`${css.grid} ${css.presets}`}>
+        <button className={css.add} onClick={() => setEditing({ mode: 'save' })}>
+          <Plus size={30} aria-hidden />
+          Save this look
+        </button>
+        {sorted.map((p) => <PresetTile key={p.id} preset={p} ws={ws} onEdit={setEditing} />)}
       </div>
-
-      {/* ── Preset grid ─────────────────────────────────────────────────────── */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: 20 }}>
-        {sortedPresets.length === 0 ? (
-          <div style={{ textAlign: 'center', color: T.dim, padding: 48, fontSize: 14 }}>
-            <div style={{ fontSize: 32, marginBottom: 12 }}>📸</div>
-            <div>No presets yet.</div>
-            <div style={{ marginTop: 4 }}>Set up your fixtures and save the state above.</div>
-          </div>
-        ) : (
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))',
-            gap: 12,
-          }}>
-            {sortedPresets.map((preset) => (
-              <PresetCard
-                key={preset.id}
-                preset={preset}
-                fixtures={fixtures}
-                onRecall={() => ws.send({ type: 'recallPreset', presetId: preset.id })}
-                onDelete={() => ws.send({ type: 'deletePreset', presetId: preset.id })}
-                onRename={(name) => ws.send({ type: 'renamePreset', presetId: preset.id, name })}
-                onUpdate={() => handleUpdate(preset.id)}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
+      {editing && <PresetDialog editing={editing} ws={ws} onClose={() => setEditing(null)} />}
+    </>
   );
 }

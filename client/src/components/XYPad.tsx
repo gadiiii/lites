@@ -2,7 +2,7 @@
  * XYPad.tsx — 2D position control for moving-head pan/tilt.
  *
  * X → pan (0–255 left→right), Y → tilt (0 at top → 255 at bottom, matching
- * raw DMX orientation). Pointer-capture drag pattern shared with ColorWheel.
+ * raw DMX orientation). Pointer-capture drag pattern shared with ColorPad.
  */
 
 import React, { useRef } from 'react';
@@ -37,13 +37,14 @@ export default function XYPad({ pan, tilt, onChange, size = 150 }: Props) {
         }}
         onPointerMove={(e) => { if (dragging.current) applyPointer(e); }}
         onPointerUp={() => { dragging.current = false; }}
+        onPointerCancel={() => { dragging.current = false; }}
         style={{
           position: 'relative',
           width: size,
           height: size,
           background: T.panel,
           border: `1px solid ${T.border2}`,
-          borderRadius: T.radiusSm,
+          borderRadius: 16,
           cursor: 'crosshair',
           touchAction: 'none',
           flexShrink: 0,
@@ -59,18 +60,18 @@ export default function XYPad({ pan, tilt, onChange, size = 150 }: Props) {
             position: 'absolute',
             left: `${(pan / 255) * 100}%`,
             top: `${(tilt / 255) * 100}%`,
-            width: 10,
-            height: 10,
+            width: 30,
+            height: 30,
             borderRadius: '50%',
             background: T.accent,
-            border: '2px solid #fff',
+            border: '4px solid #fff',
             transform: 'translate(-50%, -50%)',
             pointerEvents: 'none',
           }}
         />
       </div>
 
-      <span style={{ fontFamily: T.font, fontSize: 12, color: T.muted, userSelect: 'none' }}>
+      <span style={{ fontFamily: T.font, fontSize: 13, color: T.muted, userSelect: 'none' }}>
         Pan {pan}, tilt {tilt}
       </span>
     </div>

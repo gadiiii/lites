@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { T } from '../theme.js';
 import { Btn, Input, Select, Label, SubTabBar, EmptyState } from '../ui.js';
+import { confirmAction } from './ConfirmDialog.js';
 import { useShowStore } from '../store/useShowStore.js';
 import type { Group, Profile, FixtureDef } from '../types.js';
 import OflSearchModal from './OflSearchModal.js';
@@ -107,17 +108,17 @@ function FixtureForm({
         </div>
       </div>
       {overlap && (
-        <div style={{ color: T.danger, fontSize: 12, marginTop: 6 }}>
+        <div style={{ color: T.danger, fontSize: 13, marginTop: 6 }}>
           ⚠ Address range overlaps another fixture
         </div>
       )}
       {tooHigh && (
-        <div style={{ color: T.danger, fontSize: 12, marginTop: 6 }}>
+        <div style={{ color: T.danger, fontSize: 13, marginTop: 6 }}>
           This fixture needs {profile.channelCount} channels, so its address can be {DMX_CHANNELS - profile.channelCount + 1} at most
         </div>
       )}
       {profile && (
-        <div style={{ color: T.dim, fontSize: 12, fontFamily: T.font, marginTop: 6 }}>
+        <div style={{ color: T.dim, fontSize: 13, fontFamily: T.font, marginTop: 6 }}>
           Channels {address}–{address + profile.channelCount - 1}
           {': '}{Object.entries(profile.params).map(([k, v]) => `${k}@${address + v}`).join(', ')}
         </div>
@@ -184,7 +185,7 @@ function ProfileForm({ onSave, onCancel }: {
               onChange={(e) => updateParam(i, 'key', e.target.value)}
               placeholder="param name"
             />
-            <span style={{ color: T.dim, fontSize: 13 }}>at offset</span>
+            <span style={{ color: T.dim, fontSize: 14 }}>at offset</span>
             <Input
               style={{ width: 60 }}
               type="number"
@@ -198,7 +199,7 @@ function ProfileForm({ onSave, onCancel }: {
         ))}
       </div>
       <Btn variant="ghost" style={{ marginTop: 8 }} onClick={addParam}>+ Add channel</Btn>
-      <div style={{ color: T.dim, fontSize: 12, fontFamily: T.font, marginTop: 6 }}>
+      <div style={{ color: T.dim, fontSize: 13, fontFamily: T.font, marginTop: 6 }}>
         {channelCount} channel{channelCount !== 1 ? 's' : ''}
       </div>
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
@@ -246,8 +247,8 @@ export default function PatchPage({ ws }: Props) {
     setEditFixtureId(null);
   };
 
-  const handleDeleteFixture = (fixtureId: string) => {
-    if (confirm(`Delete fixture "${fixtures[fixtureId]?.name}"?`)) {
+  const handleDeleteFixture = async (fixtureId: string) => {
+    if (await confirmAction({ title: `Delete ${fixtures[fixtureId]?.name}?`, action: 'Delete fixture', danger: true })) {
       ws.send({ type: 'deleteFixture', fixtureId });
     }
   };
@@ -257,16 +258,16 @@ export default function PatchPage({ ws }: Props) {
     setShowAddProfile(false);
   };
 
-  const handleDeleteProfile = (profileId: string) => {
+  const handleDeleteProfile = async (profileId: string) => {
     const p = profiles[profileId];
-    if (confirm(`Delete profile "${p?.name}"?`)) {
+    if (await confirmAction({ title: `Delete the ${p?.name} profile?`, action: 'Delete profile', danger: true })) {
       ws.send({ type: 'deleteProfile', profileId });
     }
   };
 
   const colHead: React.CSSProperties = {
     color: T.dim,
-    fontSize: 12,
+    fontSize: 13,
     fontFamily: T.font,
 
     padding: '6px 12px',
@@ -315,7 +316,7 @@ export default function PatchPage({ ws }: Props) {
           alignItems: 'center',
           justifyContent: 'space-between',
         }}>
-          <span style={{ fontFamily: T.font, fontSize: 12, color: T.muted, }}>
+          <span style={{ fontFamily: T.font, fontSize: 13, color: T.muted, }}>
             Profiles
           </span>
           <div style={{ display: 'flex', gap: 6 }}>
@@ -348,7 +349,7 @@ export default function PatchPage({ ws }: Props) {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                     <div>
                       <div style={{ fontWeight: 500, fontSize: 14, color: T.text }}>{p.name}</div>
-                      <div style={{ fontFamily: T.font, fontSize: 12, color: T.dim, marginTop: 2 }}>
+                      <div style={{ fontFamily: T.font, fontSize: 13, color: T.dim, marginTop: 2 }}>
                         {p.channelCount} channels: {Object.entries(p.params).map(([k, v]) => `${k}:${v}`).join(', ')}
                       </div>
                     </div>
@@ -430,18 +431,18 @@ export default function PatchPage({ ws }: Props) {
 
                   return (
                     <tr key={f.id} style={{ background: T.bg }}>
-                      <td style={{ ...cell, fontFamily: T.font, color: T.text, fontSize: 13 }}>
+                      <td style={{ ...cell, fontFamily: T.font, color: T.text, fontSize: 14 }}>
                         {(f.universe ?? 1) > 1 && <span style={{ color: T.muted }}>U{f.universe} </span>}{f.address}
                       </td>
                       <td style={{ ...cell, fontWeight: 500 }}>{f.name}</td>
-                      <td style={{ ...cell, color: T.muted, fontSize: 13 }}>
+                      <td style={{ ...cell, color: T.muted, fontSize: 14 }}>
                         {profile?.name ?? <span style={{ color: T.danger }}>Missing!</span>}
                       </td>
-                      <td style={{ ...cell, fontFamily: T.font, color: T.dim, fontSize: 12 }}>
+                      <td style={{ ...cell, fontFamily: T.font, color: T.dim, fontSize: 13 }}>
                         {f.address}–{chEnd} ({profile?.channelCount ?? '?'}ch)
                       </td>
                       {!compact && (
-                        <td style={{ ...cell, fontFamily: T.font, color: T.dim, fontSize: 12 }}>
+                        <td style={{ ...cell, fontFamily: T.font, color: T.dim, fontSize: 13 }}>
                           {pos ? `${Math.round(pos.x)}, ${Math.round(pos.y)}` : '–'}
                         </td>
                       )}
@@ -538,7 +539,7 @@ function GroupsPanel({ groups, fixtures, ws }: {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <div>
                   <div style={{ fontWeight: 500, fontSize: 14, color: T.text }}>{g.name}</div>
-                  <div style={{ fontSize: 12, color: T.muted, marginTop: 2 }}>
+                  <div style={{ fontSize: 13, color: T.muted, marginTop: 2 }}>
                     {g.fixtureIds.length === 0
                       ? 'No fixtures'
                       : g.fixtureIds.map((id) => fixtures[id]?.name ?? id).join(', ')}
@@ -548,8 +549,8 @@ function GroupsPanel({ groups, fixtures, ws }: {
                   <Btn variant="ghost" size="sm" onClick={() => { setEditGroupId(g.id); setEditName(g.name); }}>
                     Edit
                   </Btn>
-                  <Btn variant="danger" size="sm" onClick={() => {
-                    if (confirm(`Delete group "${g.name}"?`)) {
+                  <Btn variant="danger" size="sm" onClick={async () => {
+                    if (await confirmAction({ title: `Delete the ${g.name} group?`, body: 'The fixtures in it stay patched.', action: 'Delete group', danger: true })) {
                       ws.send({ type: 'deleteGroup', groupId: g.id });
                     }
                   }}>

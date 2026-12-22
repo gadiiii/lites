@@ -95,7 +95,7 @@ export default function MidiPage({ ws }: MidiPageProps) {
         {midiMappings.length === 0 ? (
           <EmptyState message='No MIDI mappings.' detail='Click "+ Add mapping" to create one.' />
         ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
             <thead>
               <tr style={{ color: T.muted, borderBottom: `1px solid ${T.border}` }}>
                 <th style={thStyle}>Label</th>
@@ -137,7 +137,7 @@ const thStyle: React.CSSProperties = {
   textAlign: 'left',
   padding: '4px 8px',
   fontWeight: 500,
-  fontSize: 12,
+  fontSize: 13,
 };
 
 const tdStyle: React.CSSProperties = {
@@ -273,7 +273,7 @@ function OutputFields({ config, universeLabel, onChange }: {
   universeLabel: string;
   onChange: (config: OutputDriverConfig) => void;
 }) {
-  const label: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: T.muted };
+  const label: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 4, fontSize: 13, color: T.muted };
   const clamp = (v: string, min: number, max: number) => Math.min(max, Math.max(min, Math.round(Number(v))));
   switch (config.driver) {
     case 'enttec-usb':
@@ -377,7 +377,7 @@ function OutputDriverPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } 
       overflowY: 'auto',
     }}>
       <div style={row}>
-        <span style={{ fontWeight: 600, color: T.text, fontSize: 13 }}>DMX output</span>
+        <span style={{ fontWeight: 600, color: T.text, fontSize: 14 }}>DMX output</span>
         <span style={{ width: 7, height: 7, borderRadius: '50%', background: statusColor, flexShrink: 0, display: 'inline-block' }} />
         <Select
           aria-label="Main DMX output"
@@ -395,7 +395,7 @@ function OutputDriverPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } 
           ws.send({ type: 'setUniverseOutput', universe: r.universe, config: next });
         return (
           <div key={r.universe} style={row}>
-            <span style={{ fontSize: 13, color: T.textSub, minWidth: 80 }}>Universe {r.universe}</span>
+            <span style={{ fontSize: 14, color: T.textSub, minWidth: 80 }}>Universe {r.universe}</span>
             <Select
               aria-label={`Output for universe ${r.universe}`}
               value={own?.driver ?? 'main'}
@@ -406,8 +406,8 @@ function OutputDriverPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } 
             </Select>
             {own && <OutputFields config={own} universeLabel="Universe" onChange={setOwn} />}
             {r.problem
-              ? <span style={{ fontSize: 12, color: T.danger }}>Not sent. {r.problem}</span>
-              : !own && r.config && <span style={{ fontSize: 12, color: T.muted }}>{describeOutput(r.config)}</span>}
+              ? <span style={{ fontSize: 13, color: T.danger }}>Not sent. {r.problem}</span>
+              : !own && r.config && <span style={{ fontSize: 13, color: T.muted }}>{describeOutput(r.config)}</span>}
           </div>
         );
       })}
@@ -427,8 +427,8 @@ function OscInfoPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } }) {
       alignItems: 'center',
       gap: 16,
     }}>
-      <span style={{ fontWeight: 600, color: T.text, fontSize: 13 }}>OSC</span>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: T.muted }}>
+      <span style={{ fontWeight: 600, color: T.text, fontSize: 14 }}>OSC</span>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14, color: T.muted }}>
         <input
           type="checkbox"
           checked={oscConfig.enabled}
@@ -436,7 +436,7 @@ function OscInfoPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } }) {
         />
         Enabled
       </label>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: T.muted }}>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14, color: T.muted }}>
         UDP Port:
         <Input
           type="number"
@@ -447,7 +447,7 @@ function OscInfoPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } }) {
           style={{ width: 70 }}
         />
       </label>
-      <span style={{ fontSize: 12, color: T.muted }}>
+      <span style={{ fontSize: 13, color: T.muted }}>
         Addresses: /lites/fixture/:id/:param &nbsp;|&nbsp; /lites/preset/:id &nbsp;|&nbsp; /lites/master &nbsp;|&nbsp; /lites/blackout &nbsp;|&nbsp; /lites/cuelist/:id/go
       </span>
     </div>

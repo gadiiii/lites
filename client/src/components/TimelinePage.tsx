@@ -73,16 +73,16 @@ export default function TimelinePage({ ws }: TimelinePageProps) {
                 }}
               >
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 13, color: T.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <div style={{ fontSize: 14, color: T.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {tl.name}
                   </div>
-                  <div style={{ fontSize: 12, color: T.muted }}>{(tl.duration / 1000).toFixed(1)}s {tl.loop ? '↻' : ''}</div>
+                  <div style={{ fontSize: 13, color: T.muted }}>{(tl.duration / 1000).toFixed(1)}s {tl.loop ? '↻' : ''}</div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  {pb?.playing && <span style={{ color: T.success, fontSize: 12 }}>▶</span>}
+                  {pb?.playing && <span style={{ color: T.success, fontSize: 13 }}>▶</span>}
                   <button
                     onClick={(e) => { e.stopPropagation(); deleteTimeline(tl.id); }}
-                    style={{ background: 'none', border: 'none', color: T.danger, cursor: 'pointer', fontSize: 13, padding: 2 }}
+                    style={{ background: 'none', border: 'none', color: T.danger, cursor: 'pointer', fontSize: 14, padding: 2 }}
                   >
                     ×
                   </button>
@@ -248,10 +248,10 @@ function TimelineEditor({ timeline, playback, fixtures, zoom, onZoomChange, ws }
           size="sm"
           onClick={() => ws.send({ type: 'timelineJump', timelineId: timeline.id, positionMs: 0 })}
         >Rewind</Btn>
-        <span style={{ fontSize: 12, color: T.muted, fontFamily: T.font }}>
+        <span style={{ fontSize: 13, color: T.muted, fontFamily: T.font }}>
           {(position / 1000).toFixed(2)}s / {(timeline.duration / 1000).toFixed(1)}s
         </span>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: T.muted }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13, color: T.muted }}>
           Zoom
           <input
             type="range"
@@ -320,7 +320,7 @@ function TimelineEditor({ timeline, playback, fixtures, zoom, onZoomChange, ws }
                   padding: '0 8px',
                   background: T.surface,
                   borderRight: `1px solid ${T.border}`,
-                  fontSize: 12,
+                  fontSize: 13,
                   color: T.text,
                   overflow: 'hidden',
                   whiteSpace: 'nowrap',
@@ -425,7 +425,7 @@ function TimelineRuler({ duration, pxPerMs, labelWidth, onJump }: {
               alignItems: 'flex-start',
             }}
           >
-            <span style={{ fontSize: 12, color: T.muted, marginLeft: 2, paddingTop: 3 }}>
+            <span style={{ fontSize: 13, color: T.muted, marginLeft: 2, paddingTop: 3 }}>
               {ms / 1000}s
             </span>
             <div style={{ width: 1, height: 6, background: T.muted, marginTop: 'auto' }} />
@@ -539,13 +539,13 @@ function EventBlock({ event, pxPerMs, duration, onCommit, onDelete }: EventBlock
       }}
       title={`${event.param}=${event.value} @${snapMs(shownTime)}ms fade${snapMs(shownFade)}ms — drag to move, drag right edge to stretch`}
     >
-      <span style={{ fontSize: 12, color: T.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', pointerEvents: 'none' }}>
+      <span style={{ fontSize: 13, color: T.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', pointerEvents: 'none' }}>
         {event.param}:{event.value}
       </span>
       <button
         onPointerDown={(e) => e.stopPropagation()}
         onClick={onDelete}
-        style={{ background: 'none', border: 'none', color: T.danger, cursor: 'pointer', fontSize: 12, padding: 0, lineHeight: 1, flexShrink: 0 }}
+        style={{ background: 'none', border: 'none', color: T.danger, cursor: 'pointer', fontSize: 13, padding: 0, lineHeight: 1, flexShrink: 0 }}
       >
         ×
       </button>

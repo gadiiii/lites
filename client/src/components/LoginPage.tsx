@@ -78,7 +78,7 @@ export default function LoginPage({ onLogin }: Props) {
           <div style={{ fontSize: 28, fontWeight: 700, color: T.text, letterSpacing: '-0.03em' }}>
             lites
           </div>
-          <div style={{ fontSize: 13, color: T.dim, marginTop: 4 }}>
+          <div style={{ fontSize: 14, color: T.dim, marginTop: 4 }}>
             Sign in to run the lights
           </div>
         </div>
@@ -98,7 +98,7 @@ export default function LoginPage({ onLogin }: Props) {
 
         {/* Error */}
         {error && (
-          <div style={{ fontSize: 13, color: T.danger, textAlign: 'center' }}>{error}</div>
+          <div style={{ fontSize: 14, color: T.danger, textAlign: 'center' }}>{error}</div>
         )}
 
         {/* Submit */}
