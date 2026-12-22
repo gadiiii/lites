@@ -39,11 +39,10 @@ export class EnttecUSBOutput implements DMXOutput {
     try {
       ({ SerialPort } = await import('serialport'));
     } catch {
-      console.warn('[DMX] serialport module not available — running without ENTTEC output.');
-      return;
+      throw new Error('serialport module not available');
     }
 
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const port = new SerialPort({
         path: this.path,
         baudRate: 57600,
@@ -55,9 +54,8 @@ export class EnttecUSBOutput implements DMXOutput {
 
       port.open((err) => {
         if (err) {
-          console.warn(`[DMX] Could not open serial port "${this.path}": ${err.message}`);
-          console.warn('[DMX] Running without ENTTEC output.');
-          resolve();
+          // The router logs this and carries on without the output
+          reject(new Error(`Could not open serial port "${this.path}": ${err.message}`));
           return;
         }
         this.port = port;
@@ -89,14 +87,17 @@ export class EnttecUSBOutput implements DMXOutput {
     });
   }
 
-  close(): void {
+  close(): Promise<void> {
     if (this.ready && this.port) {
       // Send a zero frame so fixtures go dark
       this.frameBuffer.fill(0, 5, 5 + DMX_CHANNELS);
       this.port.write(this.frameBuffer);
     }
-    this.port?.close();
+    const port = this.port;
     this.ready = false;
     this.port = null;
+    if (!port?.isOpen) return Promise.resolve();
+    // Wait for the release so the same port can be reopened straight away
+    return new Promise((resolve) => port.close(() => resolve()));
   }
 }

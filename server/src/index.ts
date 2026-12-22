@@ -35,12 +35,14 @@ import { EffectsEngine } from './effectsEngine.js';
 import { FadeEngine } from './fadeEngine.js';
 import { CuelistEngine } from './cuelistEngine.js';
 import { TimelineEngine } from './timelineEngine.js';
+import { registerLayers } from './layers.js';
 import { MidiEngine } from './midi.js';
 import { OscServer } from './osc.js';
 import { WsServer } from './websocket.js';
 import { Auth } from './auth.js';
 import { searchFixtures, fetchFixture } from './oflProxy.js';
-import { createOutput } from './output/factory.js';
+import { OutputRouter } from './output/OutputRouter.js';
+import { usedUniverses } from '@lites/shared';
 
 // ── Port discovery ────────────────────────────────────────────────────────────
 
@@ -147,7 +149,7 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
   }
 
   // ── 1. Auth ──────────────────────────────────────────────────────────────────
-  const auth = new Auth(config.adminPassword);
+  const auth = new Auth(config.adminPassword, config.apiKey);
 
   // ── 2. Load show ─────────────────────────────────────────────────────────────
   const persistence = new Persistence(config.showFilePath);
@@ -164,11 +166,12 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
   if (config.outputDriver !== 'enttec-usb' || !savedDriverCfg.driver) {
     driverCfg.driver = config.outputDriver;
   }
-  const output = createOutput(driverCfg);
+  const outputs = new OutputRouter(driverCfg, showState.universeOutputs, usedUniverses(showState.fixtures));
 
   // ── 4. Init DMX engine ───────────────────────────────────────────────────────
-  const engine = new DmxEngine(config.dmxFps, output);
-  await engine.openOutput();
+  const engine = new DmxEngine(config.dmxFps, outputs);
+  // A missing output is reported, not fatal: the UI is where it gets fixed
+  await engine.openOutput().catch(() => {});
 
   // ── 5. Init patch + hydrate universe ─────────────────────────────────────────
   const patch = new Patch(engine);
@@ -176,14 +179,12 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
   engine.setMasterDimmer(showState.masterDimmer ?? 255);
 
   // ── 5b. Init fade engine (preset/scene crossfades) ───────────────────────────
-  // Registered before effects so active effects overlay on top of fades.
   const fadeEngine = new FadeEngine(patch);
-  engine.registerTickProcessor((now) => fadeEngine.tick(now));
 
   // ── 6. Init effects engine ───────────────────────────────────────────────────
   const effectsEngine = new EffectsEngine(patch);
   effectsEngine.init(showState.effectInstances ?? []);
-  engine.registerTickProcessor((now) => effectsEngine.tick(now));
+  effectsEngine.setTempo(showState.tempoBpm);
 
   // Need forward reference for wsServer used in engine callbacks
   let wsServer: WsServer;
@@ -193,14 +194,15 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
     wsServer?.broadcastCuelistUpdate();
   });
   cuelistEngine.init(showState.cuelists ?? {});
-  engine.registerTickProcessor((now) => cuelistEngine.tick(now));
 
   // ── 8. Init timeline engine ───────────────────────────────────────────────────
   const timelineEngine = new TimelineEngine(patch, (_timelines, _playback) => {
     wsServer?.broadcastTimelinesUpdate();
   });
   timelineEngine.init(showState.timelines ?? {});
-  engine.registerTickProcessor((now) => timelineEngine.tick(now));
+
+  // Frame composition order: base (fades, cuelists) → overlays (effects, timelines)
+  registerLayers(engine, patch, { fade: fadeEngine, cuelist: cuelistEngine, effects: effectsEngine, timeline: timelineEngine });
 
   // ── 9. Init MIDI engine ───────────────────────────────────────────────────────
   const midiEngine = new MidiEngine(
@@ -255,6 +257,45 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
     if (req.method === 'GET' && pathname === '/api/auth/check') {
       const token = (req.headers['authorization'] ?? '').replace('Bearer ', '');
       sendJson(res, auth.isValid(token) ? 200 : 401, { ok: auth.isValid(token), authEnabled: auth.enabled });
+      return;
+    }
+
+    // ── Control API — for Companion, Stream Deck HTTP buttons, scripts ──────
+    // Auth: `Authorization: Bearer <token|API_KEY>` (or ?key=) when auth is on.
+    if (pathname === '/api/status' || pathname === '/api/control') {
+      const bearer = (req.headers['authorization'] ?? '').replace(/^Bearer\s+/i, '');
+      const key = bearer || url.searchParams.get('key') || '';
+      if (!auth.isValid(key)) { sendJson(res, 401, { ok: false, error: 'Unauthorized' }); return; }
+
+      if (req.method === 'GET' && pathname === '/api/status') {
+        sendJson(res, 200, wsServer.getStatus());
+        return;
+      }
+      if (req.method === 'POST' && pathname === '/api/control') {
+        let body: unknown;
+        try { body = JSON.parse(await readBody(req)); }
+        catch { sendJson(res, 400, { ok: false, code: 'PARSE_ERROR', error: 'Body must be JSON' }); return; }
+        // Accept one command or an array run in order (stops at the first failure)
+        const commands = Array.isArray(body) ? body : [body];
+        for (let i = 0; i < commands.length; i++) {
+          const r = await wsServer.executeControl(commands[i]);
+          if (!r.ok) {
+            const status = r.code === 'NOT_FOUND' ? 404 : r.code === 'FORBIDDEN' ? 403 : 400;
+            sendJson(res, status, { ...r, index: i });
+            return;
+          }
+        }
+        sendJson(res, 200, { ok: true, status: wsServer.getStatus() });
+        return;
+      }
+      sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+      return;
+    }
+
+    // LAN addresses, so the admin UI can show a performer link/QR that works
+    // from a phone even when the admin page itself was opened as localhost.
+    if (req.method === 'GET' && pathname === '/api/network') {
+      sendJson(res, 200, { ips: getLanIps(), port: req.socket.localPort });
       return;
     }
 
@@ -420,7 +461,7 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
   wsServer = new WsServer(
     httpServer, engine, patch, persistence,
     effectsEngine, fadeEngine, cuelistEngine, timelineEngine, midiEngine, oscServer,
-    showState, auth
+    showState, auth, outputs
   );
 
   // ── 13. Find free port + listen ───────────────────────────────────────────────
@@ -455,7 +496,7 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
   let shutdown!: () => Promise<void>;
   shutdown = async (): Promise<void> => {
     console.log('[Boot] Shutting down…');
-    engine.close();
+    await engine.close();
     midiEngine.close();
     await oscServer.stop();
     await persistence.flush();
@@ -470,7 +511,8 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
 
 // ── CLI self-execution ────────────────────────────────────────────────────────
 
-if (require.main === module) {
+// (guarded so the module can also be imported under ESM, e.g. by tests)
+if (typeof require !== 'undefined' && require.main === module) {
   startServer()
     .then(({ shutdown }) => {
       const exit = (signal: string) => {

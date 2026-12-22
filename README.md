@@ -116,6 +116,20 @@ SERIAL_PORT=COM3
 
 ---
 
+## Multiple Universes
+
+Each fixture has a universe (1–16, default 1), set in **Settings → Patch**. Only universes that have fixtures are sent, plus universe 1.
+
+Where they go is set in **Settings → Connections → DMX output**:
+
+- **Art-Net or sACN** carries every universe, numbered in order from the first one. With Art-Net starting at 0, universe 1 goes out as 0 and universe 2 as 1.
+- **ENTTEC USB Pro** carries universe 1 only.
+- Any universe can have its own output instead, such as USB for universe 1 and Art-Net for universe 2. These choices appear once a second universe has a fixture.
+
+If two universes would go to the same place, only the first is sent and the other shows why.
+
+---
+
 ## Environment Variables
 
 | Variable | Default | Description |
@@ -124,6 +138,8 @@ SERIAL_PORT=COM3
 | `DMX_FPS` | `40` | DMX output frame rate (max ~44 for the Pro) |
 | `WS_PORT` | `3000` | HTTP + WebSocket listen port |
 | `SHOW_FILE` | `../data/show.json` | Path to the show data file (relative to `server/`) |
+| `ADMIN_PASSWORD` | — | Require a password for the admin UI |
+| `API_KEY` | — | Long-lived key for Companion and the HTTP control API |
 
 ---
 
@@ -144,27 +160,113 @@ npm start
 
 ```
 lites/
-├── data/show.json          # Patch, profiles, and fixture positions (auto-saved)
-├── shared/src/protocol.ts  # WebSocket message types (used by both server + client)
-├── server/src/
-│   ├── index.ts            # Entry point / boot sequence
-│   ├── config.ts           # Env-based configuration
-│   ├── dmxEngine.ts        # DMX universe buffer + ENTTEC serial output
-│   ├── patch.ts            # Fixture/profile registry, universe write path
-│   ├── websocket.ts        # WebSocket server + message routing
-│   └── persistence.ts      # Debounced atomic show.json persistence
-└── client/src/
-    ├── store/useShowStore.ts   # Zustand store (fixture params, positions)
-    ├── ws/useWebSocket.ts      # WS hook with rAF throttle
-    └── components/
-        ├── StageView.tsx       # Konva canvas stage
-        ├── FixtureCircle.tsx   # Draggable fixture node
-        ├── ControlPanel.tsx    # Right panel: dimmer + color wheel
-        ├── ColorWheel.tsx      # HSV canvas color picker
-        ├── DimmerSlider.tsx
-        ├── BlackoutButton.tsx  # Latching blackout toggle
-        └── StatusBar.tsx       # Connection indicator
+├── data/show.json              # The show: patch, profiles, looks, cues… (auto-saved)
+├── shared/src/protocol.ts      # WebSocket message types (server + client)
+├── server/
+│   ├── src/
+│   │   ├── index.ts            # Boot sequence, HTTP API, static files
+│   │   ├── dmxEngine.ts        # Frame composer + fixed-rate output loop
+│   │   ├── layers.ts           # Frame composition order (see below)
+│   │   ├── patch.ts            # Fixtures/profiles/groups, base + overlay write paths
+│   │   ├── fadeEngine.ts       # Preset/scene crossfades
+│   │   ├── cuelistEngine.ts    # Cuelists with split fades + follow
+│   │   ├── effectsEngine.ts    # Color, movement and level effects; show tempo
+│   │   ├── timelineEngine.ts   # Time-coded event playback
+│   │   ├── midi.ts / osc.ts    # External control
+│   │   ├── output/             # ENTTEC USB Pro, Art-Net, sACN, null drivers
+│   │   ├── websocket.ts        # Message routing + broadcast
+│   │   ├── persistence.ts      # Debounced atomic show.json saves
+│   │   └── undo.ts             # Snapshot undo for destructive operations
+│   └── test/                   # Vitest suite (engines, layering, persistence)
+├── companion-module-lites/      # Bitfocus Companion module
+├── client/src/
+│   ├── App.tsx                 # Shell; secondary views are lazy-loaded
+│   ├── store/useShowStore.ts   # Zustand store (selector subscriptions)
+│   ├── ws/useWebSocket.ts      # Connection, reconnect, batched param sends
+│   └── components/             # Stage, fixture list, pages
+└── app/                        # Electron desktop wrapper
 ```
+
+### How a DMX frame is built
+
+Every frame (default 40 fps) is composed in layers, lowest priority first:
+
+| Layer | Written by | Notes |
+|-------|------------|-------|
+| Base | Direct edits, presets, cues, fades, MIDI, OSC | The programmer's look; persisted |
+| Overlay | Effects, then timelines | Frame-only — stopping one simply reveals the base |
+| Grand master | Master fader | Scales dimmer channels, or the colour channels of fixtures with no dimmer |
+| Blackout | Blackout button | Zeroes intensity only — pan/tilt/gobo stay put |
+
+The loop is scheduled against absolute times so it doesn't drift.
+
+### Effects and tempo
+
+Effects run in the overlay layer, so pausing one brings the look underneath straight back.
+
+- **Color** effects sweep red, green and blue together between two hues. **Movement** effects draw a shape around wherever the fixture is aimed. **Dimmer** and **single channel** effects run one channel between a low and a high level.
+- **Spread** delays each fixture behind its neighbour. Left → right, right → left and center out use the positions on the stage view, so drag fixtures to where they really hang.
+- **Tempo** is shared by the whole show. Tap it in the top bar, on the Effects page, or from Companion. Effects set to *Follow tempo* stay on the beat together, from one cycle every 8 beats to four per beat.
+
+### Live updates
+
+- While dragging a control, the client merges edits for all selected fixtures into one `setFixtures` message per animation frame.
+- The server applies the edits and sends them to every *other* client (the sender already shows them).
+- Values driven by effects, fades and timelines go out to clients about 10 times a second, and only when they change.
+- A client that falls behind (slow Wi-Fi) is skipped rather than queued, then gets one full update once it catches up.
+
+---
+
+## Testing
+
+```bash
+npm test            # server engine tests (Vitest)
+npm run typecheck   # shared + server + client
+```
+
+---
+
+## Companion & Stream Deck
+
+### Companion module
+
+`companion-module-lites/` is a [Bitfocus Companion](https://bitfocus.io/companion) module (Companion 4.3 or later). Its buttons show live state:
+
+- **Actions:** cuelist GO, BACK, STOP and jump to cue; preset recall with a fade time; blackout; grand master set and adjust; group dimmer, colour and flash; effect on/off and all off; tempo tap, set and adjust; timeline transport.
+- **Feedbacks:** blackout on, active cue, cuelist fading, effect running, timeline playing.
+- **Variables:** blackout, master %, and per-cuelist and per-timeline variables such as `$(lites:cl_main_next)` and `$(lites:tl_intro_time)`.
+- **Presets:** ready-made buttons built from your show, which update when the show changes.
+
+Build it, then load it into Companion. Either set Companion's *Developer modules path* to the folder that contains `companion-module-lites`, or import the `.tgz` that `npm run package` produces.
+
+```bash
+cd companion-module-lites
+npm install
+npm run build      # dist/ for a developer-modules path
+npm run package    # lites-<version>.tgz to import
+npm test           # unit + live-server integration tests
+```
+
+In the connection settings, enter the lites host and port, plus `API_KEY` (or `ADMIN_PASSWORD`) if lites has one set.
+
+### HTTP control API
+
+For HTTP buttons, scripts, or anything else that can send a request. When a password is set, send `Authorization: Bearer <API_KEY or login token>` (or `?key=`).
+
+| Endpoint | |
+|---|---|
+| `GET /api/status` | Blackout, master, tempo, each cuelist's active and next cue, presets, groups, effects, timelines |
+| `POST /api/control` | One command, or an array of commands run in order; returns `{ ok, status }` |
+
+```bash
+curl -X POST http://lites.local:3000/api/control \
+  -H 'Authorization: Bearer my-api-key' -H 'Content-Type: application/json' \
+  -d '{"type":"cuelistGo","cuelistId":"c1"}'
+```
+
+Commands: `cuelistGo` / `cuelistBack` / `cuelistStop` / `jumpToCue`, `recallPreset` (with `fadeMs`), `applyScene`, `setBlackout` / `toggleBlackout`, `setMasterDimmer` / `adjustMasterDimmer`, `setFixture` / `setFixtures` / `setGroup`, `flash`, `toggleEffect`, `tapTempo` / `setTempo` / `adjustTempo`, `timelineGo` / `timelineStop` / `timelineJump`. The message shapes are in `shared/src/protocol.ts`.
+
+Errors: 400 for invalid input, 403 for commands that edit the show (those need the UI), 404 for unknown ids.
 
 ---
 
@@ -224,12 +326,13 @@ To add a new profile (e.g. a 5-channel fixture with strobe):
 
 ---
 
-## Keyboard Shortcuts (planned)
+## Keyboard Shortcuts
 
 | Key | Action |
 |-----|--------|
-| `Esc` | Deselect fixture |
+| `Esc` | Deselect fixtures / group |
 | `Space` | Toggle blackout |
+| `⌘Z` / `Ctrl+Z` | Undo last destructive operation |
 
 ---
 

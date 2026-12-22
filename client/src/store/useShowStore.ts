@@ -19,6 +19,7 @@ import type {
   MidiMapping,
   OscConfig,
   OutputDriverConfig,
+  UniverseOutputs,
   Preset,
   Profile,
   ShowState,
@@ -51,6 +52,8 @@ interface ShowStore {
   presets: Record<string, Preset>;
   effectTemplates: EffectTemplate[];
   effectInstances: EffectInstance[];
+  /** Show tempo; `beat` was the beat clock at performance.now() = `at` */
+  tempo: { bpm: number; beat: number; at: number };
   cuelists: Record<string, Cuelist>;
   cuelistPlayback: Record<string, CuelistPlayback>;
   simplePageConfig: SimplePageConfig;
@@ -61,6 +64,7 @@ interface ShowStore {
   midiLearnMappingId: string | null;
   oscConfig: OscConfig;
   outputDriverConfig: OutputDriverConfig;
+  universeOutputs: UniverseOutputs;
   outputDriverStatus: 'connected' | 'error' | 'disconnected';
   timelines: Record<string, Timeline>;
   timelinePlayback: Record<string, TimelinePlayback>;
@@ -94,6 +98,7 @@ interface ShowStore {
 
   /** Effect instances changed */
   applyEffectsUpdate: (instances: EffectInstance[]) => void;
+  applyTempoUpdate: (bpm: number, beat: number) => void;
 
   /** Cuelist or playback changed */
   applyCuelistsUpdate: (cuelists: Record<string, Cuelist>, playback: Record<string, CuelistPlayback>) => void;
@@ -117,7 +122,7 @@ interface ShowStore {
   applyOscConfigUpdate: (config: OscConfig) => void;
 
   /** Output driver config changed */
-  applyOutputDriverUpdate: (config: OutputDriverConfig, status: 'connected' | 'error' | 'disconnected') => void;
+  applyOutputDriverUpdate: (config: OutputDriverConfig, universeOutputs: UniverseOutputs, status: 'connected' | 'error' | 'disconnected') => void;
 
   /** Timelines and playback changed */
   applyTimelinesUpdate: (timelines: Record<string, Timeline>, playback: Record<string, TimelinePlayback>) => void;
@@ -134,6 +139,8 @@ interface ShowStore {
 
   /** Select exactly one fixture (or none). Replaces any existing selection. */
   setSelectedFixture: (id: string | null) => void;
+  /** Replace the selection with these fixtures. */
+  setSelectedFixtures: (ids: string[]) => void;
   /** Add/remove a fixture from the selection without clearing others (Shift+click). */
   toggleFixtureSelection: (id: string) => void;
   /** Select a group — sets selectedGroupId and selects all its fixtures. */
@@ -163,6 +170,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
   presets: {},
   effectTemplates: [],
   effectInstances: [],
+  tempo: { bpm: 120, beat: 0, at: 0 },
   cuelists: {},
   cuelistPlayback: {},
   simplePageConfig: { title: 'Performer View', columns: 3, tiles: [] },
@@ -173,6 +181,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
   midiLearnMappingId: null,
   oscConfig: { enabled: false, port: 8000 },
   outputDriverConfig: { driver: 'enttec-usb' },
+  universeOutputs: {},
   outputDriverStatus: 'disconnected',
   timelines: {},
   timelinePlayback: {},
@@ -202,6 +211,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
       midiMappings: state.midiMappings ?? [],
       oscConfig: state.oscConfig ?? { enabled: false, port: 8000 },
       outputDriverConfig: state.outputDriverConfig ?? { driver: 'enttec-usb' },
+      universeOutputs: state.universeOutputs ?? {},
       timelines: state.timelines ?? {},
       timelinePlayback: state.timelinePlayback ?? {},
       stageBackground: state.stageBackground ?? null,
@@ -227,6 +237,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
   applyPresetsUpdate: (presets) => set({ presets }),
 
   applyEffectsUpdate: (effectInstances) => set({ effectInstances }),
+  applyTempoUpdate: (bpm, beat) => set({ tempo: { bpm, beat, at: performance.now() } }),
 
   applyCuelistsUpdate: (cuelists, cuelistPlayback) => set({ cuelists, cuelistPlayback }),
 
@@ -242,7 +253,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
 
   applyOscConfigUpdate: (oscConfig) => set({ oscConfig }),
 
-  applyOutputDriverUpdate: (outputDriverConfig, outputDriverStatus) => set({ outputDriverConfig, outputDriverStatus }),
+  applyOutputDriverUpdate: (outputDriverConfig, universeOutputs, outputDriverStatus) => set({ outputDriverConfig, universeOutputs, outputDriverStatus }),
 
   applyTimelinesUpdate: (timelines, timelinePlayback) => set({ timelines, timelinePlayback }),
 
@@ -261,6 +272,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
   setSelectedFixture: (id) => set({ selectedFixtureIds: id ? [id] : [], selectedGroupId: null }),
+  setSelectedFixtures: (ids) => set({ selectedFixtureIds: [...ids], selectedGroupId: null }),
 
   toggleFixtureSelection: (id) =>
     set((s) => {

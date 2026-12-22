@@ -5,51 +5,112 @@
  * The tick() method is registered as a DmxEngine tick processor and runs
  * before every DMX frame is output.
  *
- * Effects write directly to the universe buffer via patch.writeRawParam(),
- * overlaying on top of the base fixtureParams. When an effect is deactivated,
- * the base params are restored.
+ * Runs as a DmxEngine overlay processor: values are written with
+ * patch.writeRawParam() into the frame being composed, on top of the base
+ * look. Nothing persists past the frame, so deactivating or removing an
+ * effect simply stops writing — Patch reports the base value back to clients.
  */
 
 import { randomUUID } from 'crypto';
-import { EffectInstance, EffectTemplate, Waveform } from '@lites/shared';
+import {
+  EffectInstance, EffectOptions, EffectTemplate, FixturePosition, MoveShape, SpreadMode,
+  TEMPO_MAX, TEMPO_MIN, Waveform,
+} from '@lites/shared';
 import { Patch } from './patch.js';
 
 // ── Waveform math ─────────────────────────────────────────────────────────────
+// Phases are in cycles (1 = one full turn) and may be negative.
 
-function lerp(min: number, max: number, t: number): number {
-  return Math.round(min + (max - min) * Math.max(0, Math.min(1, t)));
+const TAU = 2 * Math.PI;
+const frac = (x: number): number => x - Math.floor(x);
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+
+/** Repeatable pseudo-random value in [0,1) for an integer pair. */
+function hash01(n: number, seed: number): number {
+  let h = Math.imul(n | 0, 374761393) ^ Math.imul((seed | 0) + 1, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-function sineWave(phase: number, min: number, max: number): number {
-  return lerp(min, max, (Math.sin(phase) + 1) / 2);
+/** Glides to a new random level every cycle; each seed gets its own path. */
+function noise(phase: number, seed: number): number {
+  const k = Math.floor(phase);
+  const f = phase - k;
+  const s = f * f * (3 - 2 * f);
+  return hash01(k, seed) * (1 - s) + hash01(k + 1, seed) * s;
 }
 
-function squareWave(phase: number, min: number, max: number): number {
-  return (phase % (2 * Math.PI)) < Math.PI ? max : min;
-}
-
-function triangleWave(phase: number, min: number, max: number): number {
-  const t = (phase % (2 * Math.PI)) / (2 * Math.PI);
-  return lerp(min, max, t < 0.5 ? t * 2 : 2 - t * 2);
-}
-
-function sawtoothWave(phase: number, min: number, max: number): number {
-  const t = (phase % (2 * Math.PI)) / (2 * Math.PI);
-  return lerp(min, max, t);
-}
-
-function randomWave(min: number, max: number): number {
-  return lerp(min, max, Math.random());
-}
-
-function computeWaveform(waveform: Waveform, phase: number, min: number, max: number): number {
+/** Waveform level 0–1 at a phase. */
+export function waveLevel(waveform: Waveform, phase: number, seed = 0): number {
+  const t = frac(phase);
   switch (waveform) {
-    case 'sine':     return sineWave(phase, min, max);
-    case 'square':   return squareWave(phase, min, max);
-    case 'triangle': return triangleWave(phase, min, max);
-    case 'sawtooth': return sawtoothWave(phase, min, max);
-    case 'random':   return randomWave(min, max);
+    case 'sine':     return (Math.sin(t * TAU) + 1) / 2;
+    case 'square':   return t < 0.5 ? 1 : 0;
+    case 'triangle': return t < 0.5 ? t * 2 : 2 - t * 2;
+    case 'sawtooth': return t;
+    case 'random':   return noise(phase, seed);
   }
+}
+
+/** Full-brightness HSV → RGB, 0–255. Hue in degrees, saturation 0–100. */
+export function hueToRgb(hue: number, saturation: number): [number, number, number] {
+  const h = frac(hue / 360) * 6;
+  const s = clamp(saturation, 0, 100) / 100;
+  const ch = (n: number) => {
+    const k = (n + h) % 6;
+    return Math.round(255 * (1 - s * Math.max(0, Math.min(k, 4 - k, 1))));
+  };
+  return [ch(5), ch(3), ch(1)];
+}
+
+/** Hue between two hues: the short way round, or the whole wheel if 360 apart. */
+export function mixHue(from: number, to: number, level: number): number {
+  let d = to - from;
+  if (Math.abs(d) < 360) {
+    if (d > 180) d -= 360;
+    else if (d < -180) d += 360;
+  }
+  return from + d * level;
+}
+
+/** Pan/tilt offset for a shape, each axis −1…1. */
+export function moveOffset(shape: MoveShape, phase: number, seed = 0): { pan: number; tilt: number } {
+  const a = frac(phase) * TAU;
+  switch (shape) {
+    case 'circle':  return { pan: Math.cos(a), tilt: Math.sin(a) };
+    case 'figure8': return { pan: Math.sin(a), tilt: Math.sin(2 * a) / 2 };
+    case 'pan':     return { pan: Math.sin(a), tilt: 0 };
+    case 'tilt':    return { pan: 0, tilt: Math.sin(a) };
+    case 'random':  return { pan: noise(phase, seed) * 2 - 1, tilt: noise(phase, seed + 1000) * 2 - 1 };
+  }
+}
+
+/** Fixtures closer than this on the stage plot (px) move as one step. */
+const SAME_STEP_PX = 20;
+
+/** Phase steps per fixture (multiplied by phaseSpread). A lower step lags. */
+export function spreadSteps(
+  mode: SpreadMode, fixtureIds: string[], positions: Record<string, FixturePosition>,
+): number[] {
+  if (mode === 'order') return fixtureIds.map((_, i) => i);
+  if (mode === 'random') return fixtureIds.map((_, i) => hash01(i, 77) * fixtureIds.length);
+
+  const xs = fixtureIds.map((id) => positions[id]?.x);
+  const known = xs.filter((x): x is number => x !== undefined);
+  if (known.length === 0) return fixtureIds.map((_, i) => -i);
+  const mid = (Math.min(...known) + Math.max(...known)) / 2;
+  const key = (x: number) => mode === 'left-right' ? x : mode === 'right-left' ? -x : Math.abs(x - mid);
+
+  // Rank by distance rather than using raw pixels, so uneven gaps still chase evenly
+  const sorted = known.map(key).sort((a, b) => a - b);
+  const steps: number[] = [];
+  for (const k of sorted) if (!steps.length || k - steps[steps.length - 1] > SAME_STEP_PX) steps.push(k);
+  const rank = (k: number) => {
+    let r = 0;
+    while (r + 1 < steps.length && steps[r + 1] <= k) r++;
+    return r;
+  };
+  return xs.map((x) => (x === undefined ? 0 : -rank(key(x))));
 }
 
 // ── Built-in effect templates ─────────────────────────────────────────────────
@@ -62,6 +123,27 @@ function t(
 ): EffectTemplate {
   return { id, name, category, waveform, param, rateBpm, min, max, phaseSpread };
 }
+
+/** Colour effect: red, green and blue move together between two hues. */
+function hue(
+  id: string, name: string, waveform: Waveform, rateBpm: number,
+  hueFrom: number, hueTo: number, phaseSpread = 0, extra: Partial<EffectTemplate> = {},
+): EffectTemplate {
+  return {
+    id, name, category: 'rgb', kind: 'hue', waveform, param: 'color', rateBpm, min: 0, max: 255,
+    phaseSpread, hueFrom, hueTo, saturation: 100, spreadMode: 'left-right', ...extra,
+  };
+}
+
+/** Movement effect: pan/tilt around wherever the fixture is aimed. */
+function move(id: string, name: string, shape: MoveShape, rateBpm: number, size: number, phaseSpread = 0): EffectTemplate {
+  return {
+    id, name, category: 'movement', kind: 'move', shape, waveform: shape === 'random' ? 'random' : 'sine',
+    param: 'pan/tilt', rateBpm, min: 0, max: 255, phaseSpread, size, spreadMode: 'left-right',
+  };
+}
+
+const old = (tmpl: EffectTemplate): EffectTemplate => ({ ...tmpl, legacy: true });
 
 export const BUILT_IN_TEMPLATES: EffectTemplate[] = [
   // ── Dimmer effects ──────────────────────────────────────────────────────────
@@ -113,20 +195,49 @@ export const BUILT_IN_TEMPLATES: EffectTemplate[] = [
   t('blu-wave',           'Blue Wave',         'color', 'sine',     'blue', 40,  0, 255, 45),
   t('blu-ripple',         'Blue Ripple',       'color', 'sine',     'blue', 60,  0, 255, 90),
 
-  // ── RGB multi-param effects (operate on red param; use 3 instances for full RGB) ──
-  t('rgb-rainbow-slow',   'Rainbow Slow',      'rgb', 'sine',     'red',   20,  0, 255, 120),
-  t('rgb-rainbow-med',    'Rainbow Medium',    'rgb', 'sine',     'red',   40,  0, 255, 120),
-  t('rgb-rainbow-fast',   'Rainbow Fast',      'rgb', 'sine',     'red',   80,  0, 255, 120),
-  t('rgb-fire-r',         'Fire (Red)',         'rgb', 'sine',     'red',   60, 180,255, 30),
-  t('rgb-fire-g',         'Fire (Green)',       'rgb', 'sine',     'green', 60,  0, 80, 30),
-  t('rgb-ocean-b',        'Ocean (Blue)',       'rgb', 'sine',     'blue',  30, 80, 255, 45),
-  t('rgb-ocean-g',        'Ocean (Green)',      'rgb', 'sine',     'green', 30,  0, 60, 45),
-  t('rgb-police-r',       'Police (Red)',       'rgb', 'square',   'red',   120, 0, 255, 180),
-  t('rgb-police-b',       'Police (Blue)',      'rgb', 'square',   'blue',  120, 0, 255, 0),
-  t('rgb-sunset-r',       'Sunset (Red)',       'rgb', 'triangle', 'red',   20, 180,255, 0),
-  t('rgb-sunset-o',       'Sunset (Green)',     'rgb', 'triangle', 'green', 20,  40, 80, 0),
-  t('rgb-candy-r',        'Candy (Red)',        'rgb', 'square',   'red',   60,  0, 255, 90),
-  t('rgb-candy-b',        'Candy (Blue)',       'rgb', 'square',   'blue',  60,  0, 255, 0),
+  // ── Colour (all three channels at once) ─────────────────────────────────────
+  hue('hue-rainbow-slow',      'Rainbow Slow',        'sawtooth', 6,   0, 360),
+  hue('hue-rainbow-med',       'Rainbow Medium',      'sawtooth', 15,  0, 360),
+  hue('hue-rainbow-fast',      'Rainbow Fast',        'sawtooth', 40,  0, 360),
+  hue('hue-rainbow-wave-slow', 'Rainbow Wave Slow',   'sawtooth', 10,  0, 360, 45),
+  hue('hue-rainbow-wave-med',  'Rainbow Wave Medium', 'sawtooth', 25,  0, 360, 45),
+  hue('hue-rainbow-wave-fast', 'Rainbow Wave Fast',   'sawtooth', 60,  0, 360, 45),
+  hue('hue-fire',              'Fire',                'random',   240, 0, 35),
+  hue('hue-ocean',             'Ocean',               'sine',     15,  175, 235, 45),
+  hue('hue-sunset',            'Sunset',              'triangle', 6,   345, 35, 20),
+  hue('hue-aurora',            'Aurora',              'sine',     8,   110, 280, 40),
+  hue('hue-police',            'Police',              'square',   120, 0, 240, 180),
+  hue('hue-candy',             'Candy',               'square',   60,  320, 185, 180, { saturation: 80 }),
+  hue('hue-warm',              'Warm Drift',          'sine',     6,   15, 45, 30, { saturation: 85 }),
+  hue('hue-cool',              'Cool Drift',          'sine',     6,   190, 250, 30, { saturation: 85 }),
+
+  // ── Movement (fixtures with pan/tilt) ───────────────────────────────────────
+  move('move-circle-slow',  'Circle Slow',      'circle',  8,  25),
+  move('move-circle-med',   'Circle Medium',    'circle',  20, 25),
+  move('move-circle-fast',  'Circle Fast',      'circle',  40, 20),
+  move('move-fig8-slow',    'Figure 8 Slow',    'figure8', 8,  30),
+  move('move-fig8-med',     'Figure 8 Medium',  'figure8', 20, 30),
+  move('move-pan-slow',     'Pan Sweep Slow',   'pan',     8,  40),
+  move('move-pan-med',      'Pan Sweep Medium', 'pan',     20, 40),
+  move('move-tilt-slow',    'Tilt Sweep Slow',  'tilt',    8,  30),
+  move('move-tilt-med',     'Tilt Sweep Medium','tilt',    20, 30),
+  move('move-wave',         'Tilt Wave',        'tilt',    20, 30, 45),
+  move('move-ballyhoo',     'Ballyhoo',         'random',  60, 60),
+
+  // ── Superseded single-channel halves of the colour effects above ────────────
+  old(t('rgb-rainbow-slow',   'Rainbow Slow',      'rgb', 'sine',     'red',   20,  0, 255, 120)),
+  old(t('rgb-rainbow-med',    'Rainbow Medium',    'rgb', 'sine',     'red',   40,  0, 255, 120)),
+  old(t('rgb-rainbow-fast',   'Rainbow Fast',      'rgb', 'sine',     'red',   80,  0, 255, 120)),
+  old(t('rgb-fire-r',         'Fire (Red)',         'rgb', 'sine',     'red',   60, 180,255, 30)),
+  old(t('rgb-fire-g',         'Fire (Green)',       'rgb', 'sine',     'green', 60,  0, 80, 30)),
+  old(t('rgb-ocean-b',        'Ocean (Blue)',       'rgb', 'sine',     'blue',  30, 80, 255, 45)),
+  old(t('rgb-ocean-g',        'Ocean (Green)',      'rgb', 'sine',     'green', 30,  0, 60, 45)),
+  old(t('rgb-police-r',       'Police (Red)',       'rgb', 'square',   'red',   120, 0, 255, 180)),
+  old(t('rgb-police-b',       'Police (Blue)',      'rgb', 'square',   'blue',  120, 0, 255, 0)),
+  old(t('rgb-sunset-r',       'Sunset (Red)',       'rgb', 'triangle', 'red',   20, 180,255, 0)),
+  old(t('rgb-sunset-o',       'Sunset (Green)',     'rgb', 'triangle', 'green', 20,  40, 80, 0)),
+  old(t('rgb-candy-r',        'Candy (Red)',        'rgb', 'square',   'red',   60,  0, 255, 90)),
+  old(t('rgb-candy-b',        'Candy (Blue)',       'rgb', 'square',   'blue',  60,  0, 255, 0)),
 
   // ── Chase / sequence effects ────────────────────────────────────────────────
   t('chase-dim-slow',     'Chase Dimmer Slow', 'dimmer', 'square', 'dimmer', 30, 0, 255, 120),
@@ -141,24 +252,41 @@ export const BUILT_IN_TEMPLATES: EffectTemplate[] = [
 
   // ── Random flicker effects ──────────────────────────────────────────────────
   t('flicker-dim',        'Flicker Dimmer',    'dimmer', 'random', 'dimmer', 240,100,255, 0),
-  t('flicker-fire',       'Flicker Fire',      'rgb',    'random', 'red',   240,150,255, 0),
-  t('flicker-cold',       'Flicker Cold',      'rgb',    'random', 'blue',  240,100,200, 0),
+  old(t('flicker-fire',       'Flicker Fire',      'rgb',    'random', 'red',   240,150,255, 0)),
+  old(t('flicker-cold',       'Flicker Cold',      'rgb',    'random', 'blue',  240,100,200, 0)),
   t('flicker-white',      'Flicker White',     'dimmer', 'random', 'dimmer', 300,180,255, 0),
 
   // ── Slow ambient effects ────────────────────────────────────────────────────
   t('ambient-dim',        'Ambient Dim',       'dimmer', 'sine', 'dimmer', 10,  80, 200, 0),
-  t('ambient-warm-r',     'Ambient Warm (R)',  'rgb',    'sine', 'red',    8,  160,255, 0),
-  t('ambient-warm-g',     'Ambient Warm (G)',  'rgb',    'sine', 'green',  8,   30, 80, 0),
-  t('ambient-cool-b',     'Ambient Cool (B)',  'rgb',    'sine', 'blue',   6,  100,220, 0),
-  t('ambient-cool-g',     'Ambient Cool (G)',  'rgb',    'sine', 'green',  6,   60,140, 0),
+  old(t('ambient-warm-r',     'Ambient Warm (R)',  'rgb',    'sine', 'red',    8,  160,255, 0)),
+  old(t('ambient-warm-g',     'Ambient Warm (G)',  'rgb',    'sine', 'green',  8,   30, 80, 0)),
+  old(t('ambient-cool-b',     'Ambient Cool (B)',  'rgb',    'sine', 'blue',   6,  100,220, 0)),
+  old(t('ambient-cool-g',     'Ambient Cool (G)',  'rgb',    'sine', 'green',  6,   60,140, 0)),
 ];
 
 // ── EffectsEngine class ───────────────────────────────────────────────────────
+
+const DEFAULT_TEMPO = 120;
+/** A longer gap than this starts a new run of taps. */
+const TAP_TIMEOUT_MS = 60000 / TEMPO_MIN;
+const MAX_TAPS = 8;
 
 export class EffectsEngine {
   private instances = new Map<string, EffectInstance>();
   private patch: Patch;
   private templateMap = new Map<string, EffectTemplate>();
+
+  /** Phase of free-running effects, in cycles. Accumulated, so speed changes never jump. */
+  private running = new Map<string, { phase: number; at: number }>();
+  /** Phase steps per instance, valid while the instance and positions are unchanged. */
+  private stepCache = new Map<string, { inst: EffectInstance; positions: object; steps: number[] }>();
+  private positions: () => Record<string, FixturePosition> = () => ({});
+
+  // Show tempo: one beat clock shared by every synced effect, so they stay together
+  private tempoBpm = DEFAULT_TEMPO;
+  private beat = 0;
+  private beatAt: number | null = null;
+  private taps: number[] = [];
 
   constructor(patch: Patch) {
     this.patch = patch;
@@ -170,49 +298,135 @@ export class EffectsEngine {
   /** Load persisted instances. Clears existing state so re-init (import/undo) can't resurrect deleted entries. */
   init(instances: EffectInstance[]): void {
     this.instances.clear();
+    this.stepCache.clear();
     for (const inst of instances) {
       this.instances.set(inst.id, inst);
     }
+    // Keep running phases for effects that survive an undo; drop the rest
+    for (const id of this.running.keys()) if (!this.instances.has(id)) this.running.delete(id);
   }
+
+  /** Where to read stage positions from (they live in the show state, not the patch). */
+  setPositionSource(fn: () => Record<string, FixturePosition>): void {
+    this.positions = fn;
+  }
+
+  // ── Tempo ───────────────────────────────────────────────────────────────────
+
+  getTempo(): number { return this.tempoBpm; }
+
+  /** Beat clock, brought up to `nowMs`. */
+  getBeat(nowMs: number = Date.now()): number {
+    if (this.beatAt === null) this.beatAt = nowMs;
+    const dt = nowMs - this.beatAt;
+    if (dt > 0) {
+      this.beat += (dt * this.tempoBpm) / 60000;
+      this.beatAt = nowMs;
+    }
+    return this.beat;
+  }
+
+  setTempo(bpm: number, nowMs: number = Date.now()): number {
+    if (!Number.isFinite(bpm)) return this.tempoBpm; // e.g. a hand-edited show file
+    this.getBeat(nowMs); // settle the clock at the old tempo first
+    this.tempoBpm = clamp(Math.round(bpm * 10) / 10, TEMPO_MIN, TEMPO_MAX);
+    return this.tempoBpm;
+  }
+
+  /**
+   * Register a tap. The beat snaps to the finger, and from the second tap the
+   * tempo is the average of the current run of taps.
+   */
+  tapTempo(nowMs: number = Date.now()): number {
+    const last = this.taps[this.taps.length - 1];
+    if (last !== undefined && nowMs - last > TAP_TIMEOUT_MS) this.taps = [];
+    this.taps.push(nowMs);
+    if (this.taps.length > MAX_TAPS) this.taps.shift();
+    if (this.taps.length > 1) {
+      const span = nowMs - this.taps[0];
+      if (span > 0) this.setTempo((60000 * (this.taps.length - 1)) / span, nowMs);
+    }
+    this.beat = Math.round(this.getBeat(nowMs));
+    return this.tempoBpm;
+  }
+
+  // ── Frame ───────────────────────────────────────────────────────────────────
 
   /** Called each DMX tick — writes active effect values to universe */
   tick(nowMs: number): void {
+    const beat = this.getBeat(nowMs);
     for (const inst of this.instances.values()) {
       if (!inst.active) continue;
-
       const tmpl = this.templateMap.get(inst.templateId);
       if (!tmpl) continue;
 
-      const rateBpm = inst.rateBpm ?? tmpl.rateBpm;
-      const min = inst.min ?? tmpl.min;
-      const max = inst.max ?? tmpl.max;
-      const phaseSpread = inst.phaseSpread ?? tmpl.phaseSpread;
-      const param = tmpl.param;
-
-      const cyclesPerMs = rateBpm / 60000;
-      const elapsed = nowMs - inst.startTime;
+      const opt = <K extends keyof EffectOptions>(k: K): EffectOptions[K] => inst[k] ?? tmpl[k];
+      const free = this.advance(inst, clamp(opt('rateBpm') ?? 60, 1, 1200), nowMs);
+      const base = opt('tempoSync') ? beat * (opt('tempoMultiplier') ?? 1) : free;
+      const spread = (opt('phaseSpread') ?? 0) / 360;
+      const steps = this.stepsFor(inst, opt('spreadMode') ?? 'order');
 
       for (let i = 0; i < inst.fixtureIds.length; i++) {
-        const fixtureId = inst.fixtureIds[i];
-        const phase = (elapsed * cyclesPerMs * 2 * Math.PI) + (i * phaseSpread * Math.PI / 180);
-        const value = computeWaveform(tmpl.waveform, phase, min, max);
-        this.patch.writeRawParam(fixtureId, param, value);
+        const id = inst.fixtureIds[i];
+        const phase = base + steps[i] * spread;
+        switch (tmpl.kind ?? 'param') {
+          case 'param': {
+            const min = opt('min') ?? 0;
+            const max = opt('max') ?? 255;
+            this.patch.writeRawParam(id, tmpl.param, Math.round(min + (max - min) * waveLevel(tmpl.waveform, phase, i)));
+            break;
+          }
+          case 'hue': {
+            const h = mixHue(opt('hueFrom') ?? 0, opt('hueTo') ?? 360, waveLevel(tmpl.waveform, phase, i));
+            const [r, g, b] = hueToRgb(h, opt('saturation') ?? 100);
+            this.patch.writeRawParam(id, 'red', r);
+            this.patch.writeRawParam(id, 'green', g);
+            this.patch.writeRawParam(id, 'blue', b);
+            break;
+          }
+          case 'move': {
+            const amp = (clamp(opt('size') ?? 25, 0, 100) / 100) * 127.5;
+            const off = moveOffset(tmpl.shape ?? 'circle', phase, i);
+            const aim = this.patch.getFixtureParams()[id];
+            // Near the end of travel, shift the centre so the shape isn't cut off
+            const at = (aimed: number | undefined, o: number) =>
+              Math.round(clamp(aimed ?? 128, amp, 255 - amp) + o * amp);
+            if (tmpl.shape !== 'tilt') this.patch.writeRawParam(id, 'pan', at(aim?.['pan'], off.pan));
+            if (tmpl.shape !== 'pan') this.patch.writeRawParam(id, 'tilt', at(aim?.['tilt'], off.tilt));
+            break;
+          }
+        }
       }
     }
   }
 
-  addInstance(templateId: string, fixtureIds: string[], overrides: {
-    rateBpm?: number; min?: number; max?: number; phaseSpread?: number;
-  }): EffectInstance | null {
+  private advance(inst: EffectInstance, rateBpm: number, nowMs: number): number {
+    let r = this.running.get(inst.id);
+    if (!r) this.running.set(inst.id, (r = { phase: 0, at: inst.startTime }));
+    r.phase += (Math.max(0, nowMs - r.at) * rateBpm) / 60000;
+    r.at = nowMs;
+    return r.phase;
+  }
+
+  private stepsFor(inst: EffectInstance, mode: SpreadMode): number[] {
+    const positions = this.positions();
+    const hit = this.stepCache.get(inst.id);
+    if (hit && hit.inst === inst && hit.positions === positions) return hit.steps;
+    const steps = spreadSteps(mode, inst.fixtureIds, positions);
+    this.stepCache.set(inst.id, { inst, positions, steps });
+    return steps;
+  }
+
+  addInstance(templateId: string, fixtureIds: string[], overrides: EffectOptions): EffectInstance | null {
     if (!this.templateMap.has(templateId)) return null;
 
     const inst: EffectInstance = {
+      ...overrides,
       id: randomUUID().slice(0, 8),
       templateId,
       fixtureIds,
       active: true,
       startTime: Date.now(),
-      ...overrides,
     };
     this.instances.set(inst.id, inst);
     return inst;
@@ -227,41 +441,18 @@ export class EffectsEngine {
   }
 
   removeInstance(instanceId: string): boolean {
-    const inst = this.instances.get(instanceId);
-    if (!inst) return false;
-
-    // Restore base params for all affected fixtures
-    const tmpl = this.templateMap.get(inst.templateId);
-    if (tmpl) {
-      for (const fixtureId of inst.fixtureIds) {
-        this.patch.restoreBaseParam(fixtureId, tmpl.param);
-      }
-    }
-
-    this.instances.delete(instanceId);
-    return true;
+    this.running.delete(instanceId);
+    this.stepCache.delete(instanceId);
+    return this.instances.delete(instanceId);
   }
 
   toggleInstance(instanceId: string, active: boolean): EffectInstance | null {
     const inst = this.instances.get(instanceId);
     if (!inst) return null;
 
-    if (!active) {
-      // Restore base params when deactivating
-      const tmpl = this.templateMap.get(inst.templateId);
-      if (tmpl) {
-        for (const fixtureId of inst.fixtureIds) {
-          this.patch.restoreBaseParam(fixtureId, tmpl.param);
-        }
-      }
-    } else {
-      // Reset startTime so phase starts fresh
-      const updated = { ...inst, active: true, startTime: Date.now() };
-      this.instances.set(instanceId, updated);
-      return updated;
-    }
-
-    const updated = { ...inst, active };
+    // Reset on activation so the phase starts fresh
+    if (active) this.running.delete(instanceId);
+    const updated = active ? { ...inst, active, startTime: Date.now() } : { ...inst, active };
     this.instances.set(instanceId, updated);
     return updated;
   }

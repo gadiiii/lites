@@ -1,0 +1,28 @@
+{
+  "name": "lites-companion-module",
+  "version": "0.2.0",
+  "description": "Bitfocus Companion module for the lites DMX controller",
+  "main": "dist/main.js",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json --watch",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "package": "npm run build && companion-module-build"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.20"
+  },
+  "dependencies": {
+    "@companion-module/base": "~2.0.4"
+  },
+  "devDependencies": {
+    "@companion-module/tools": "^3.2.2",
+    "@types/node": "^22.10.10",
+    "typescript": "^5.7.3",
+    "vitest": "^3.2.7"
+  }
+}

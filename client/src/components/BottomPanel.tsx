@@ -5,83 +5,38 @@
  * Three sections: Dimmer | Channel faders (R/G/B/…) | Fixture Info
  */
 
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { T } from '../theme.js';
+import { fixtureLight, rgb } from '../light.js';
 import { Badge, Label, Divider } from '../ui.js';
 import { useShowStore } from '../store/useShowStore.js';
 import DimmerSlider from './DimmerSlider.js';
 import XYPad from './XYPad.js';
+import { useCoarsePointer } from '../useViewport.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
 import type { FixtureParams } from '../types.js';
 
-// Colour accents per well-known channel name
+// Only channels that make colored light get a color; the rest stay neutral
 const CHANNEL_COLORS: Record<string, string> = {
-  red:        '#ef5350',
-  green:      '#66bb6a',
-  blue:       '#42a5f5',
-  amber:      '#ffa726',
-  white:      '#eeeeee',
-  uv:         '#ce93d8',
-  warmwhite:  '#ffcc80',
-  coldwhite:  '#b3e5fc',
-  cyan:       '#26c6da',
-  magenta:    '#ec407a',
-  yellow:     '#ffee58',
-  lime:       '#d4e157',
-  strobe:     '#fff176',
-  auto:       '#ab47bc',
-  speed:      '#78909c',
-  pan:        '#26c6da',
-  tilt:       '#26a69a',
-  zoom:       '#8d6e63',
-  focus:      '#5c6bc0',
-  iris:       '#78909c',
-  gobo:       '#ff7043',
-  goboRot:    '#ff8a65',
-  prism:      '#7e57c2',
-  rotation:   '#26a69a',
-  fog:        '#b0bec5',
-  colorWheel: '#ef9a9a',
-  colorTemp:  '#ffcc80',
-  effect:     '#ab47bc',
-  maintenance:'#546e7a',
+  red: '#ff5b50', green: '#5fd07a', blue: '#5a8bff', amber: '#ffa62b', white: '#f4f4f4', uv: '#a06bff',
+  warmwhite: '#ffd9a0', coldwhite: '#d3ebff', cyan: '#3fd6e6', magenta: '#f252b0', yellow: '#ffe54a', lime: '#c9ec4b',
 };
 
-// Short display label per channel name
 const CHANNEL_LABELS: Record<string, string> = {
-  red:        'RED',
-  green:      'GRN',
-  blue:       'BLU',
-  amber:      'AMB',
-  white:      'WHT',
-  uv:         'UV',
-  warmwhite:  'W.WHT',
-  coldwhite:  'C.WHT',
-  cyan:       'CYN',
-  magenta:    'MAG',
-  yellow:     'YEL',
-  lime:       'LIME',
-  strobe:     'STRB',
-  auto:       'AUTO',
-  speed:      'SPD',
-  pan:        'PAN',
-  tilt:       'TILT',
-  zoom:       'ZOOM',
-  focus:      'FOC',
-  iris:       'IRIS',
-  gobo:       'GOBO',
-  goboRot:    'G.ROT',
-  prism:      'PRSM',
-  rotation:   'ROT',
-  fog:        'FOG',
-  colorWheel: 'C.WHL',
-  colorTemp:  'CTMP',
-  effect:     'EFX',
-  maintenance:'MAINT',
+  uv: 'UV', warmwhite: 'Warm wh.', coldwhite: 'Cold wh.', goboRot: 'Gobo rot.',
+  colorWheel: 'Color wh.', colorTemp: 'Temp.', maintenance: 'Maint.',
+};
+const channelLabel = (name: string) => CHANNEL_LABELS[name] ?? name[0].toUpperCase() + name.slice(1);
+
+/** Channel strips are narrow, so their labels use the font's condensed width. */
+const stripLabel: React.CSSProperties = {
+  fontFamily: T.font, fontSize: 13, fontWeight: 600, fontStretch: '75%', whiteSpace: 'nowrap',
 };
 
 interface Props {
   ws: ReturnType<typeof useWebSocket>;
+  /** Phone layout: info on top, faders underneath */
+  stacked?: boolean;
 }
 
 // ── Colour picker helpers ────────────────────────────────────────────────────
@@ -100,7 +55,9 @@ function hexToRgb(hex: string): { red: number; green: number; blue: number } {
 const RGB_NAMES = new Set(['red', 'green', 'blue']);
 
 
-export default function BottomPanel({ ws }: Props) {
+export default function BottomPanel({ ws, stacked = false }: Props) {
+  const coarse = useCoarsePointer();
+  const colW = coarse ? 52 : 44;
   const selectedIds = useShowStore((s) => s.selectedFixtureIds);
   const selectedId = selectedIds[0] ?? null; // primary fixture for display
   const fixture = useShowStore((s) => selectedId ? s.fixtures[selectedId] : undefined);
@@ -117,7 +74,7 @@ export default function BottomPanel({ ws }: Props) {
       if (selectedIds.length === 0) return;
       for (const id of selectedIds) {
         optimistic(id, partial);
-        ws.send({ type: 'setFixture', fixtureId: id, params: partial });
+        ws.setParams(id, partial);
       }
     },
     [selectedIds, optimistic, ws]
@@ -143,22 +100,9 @@ export default function BottomPanel({ ws }: Props) {
     : [['red', 1], ['green', 2], ['blue', 3]] as [string, number][])
     .filter(([name]) => !(hasPanTilt && (name === 'pan' || name === 'tilt')));
 
-  // rAF-gated pan/tilt sender — one setFixture per selected fixture per frame.
-  // (ws.throttledSend has a single pending slot, so a multi-select loop
-  // through it would drop all but the last fixture.)
-  const xyPending = useRef<{ pan: number; tilt: number } | null>(null);
-  const xyRafQueued = useRef(false);
+  // ws.setParams already coalesces to one batched message per frame
   const sendPanTilt = useCallback((pan: number, tilt: number) => {
-    xyPending.current = { pan, tilt };
-    if (xyRafQueued.current) return;
-    xyRafQueued.current = true;
-    requestAnimationFrame(() => {
-      xyRafQueued.current = false;
-      if (xyPending.current) {
-        sendParams({ pan: xyPending.current.pan, tilt: xyPending.current.tilt });
-        xyPending.current = null;
-      }
-    });
+    sendParams({ pan, tilt });
   }, [sendParams]);
 
   // Whether the profile has all three RGB channels (needed for the wheel toggle)
@@ -176,24 +120,14 @@ export default function BottomPanel({ ws }: Props) {
   // Dimmer display value — show 0 when blacked out
   const displayDimmer = blackout ? 0 : p.dimmer;
 
-  return (
-    <div
-      style={{
-        height: T.bottomPanH,
-        minHeight: T.bottomPanH,
-        background: T.surface,
-        borderTop: `1px solid ${T.border}`,
-        display: 'flex',
-        flexShrink: 0,
-        overflow: 'hidden',
-      }}
-    >
+  const faders = (
+    <>
       {/* ── Section A: Dimmer ─────────────────────────────────────────────── */}
       <section
         style={{
-          width: 88,
-          minWidth: 88,
-          padding: '12px 10px 14px',
+          width: 108,
+          minWidth: 108,
+          padding: '10px 14px',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
@@ -202,10 +136,12 @@ export default function BottomPanel({ ws }: Props) {
         }}
       >
         <Label style={{ marginBottom: 10 }}>Dimmer</Label>
-        <div style={{ flex: 1, width: '100%', display: 'flex', alignItems: 'stretch' }}>
+        <div style={{ flex: 1, width: '100%', display: 'flex', justifyContent: 'center', alignItems: 'stretch' }}>
           <DimmerSlider
             orientation="vertical"
             value={displayDimmer}
+            label="Dimmer"
+            width={72}
             onChange={(v) => sendParams({ dimmer: v })}
           />
         </div>
@@ -249,7 +185,7 @@ export default function BottomPanel({ ws }: Props) {
           <div style={{ flex: 1, display: 'flex', gap: 10, alignItems: 'stretch' }}>
             {/* Native colour picker — styled swatch opens the OS picker */}
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-              <label style={{ position: 'relative', cursor: 'pointer', display: 'block' }} title="Click to pick colour">
+              <label style={{ position: 'relative', cursor: 'pointer', display: 'block' }} title="Click to pick a color">
                 {/* Transparent native picker sits on top of the swatch */}
                 <input
                   type="color"
@@ -268,14 +204,13 @@ export default function BottomPanel({ ws }: Props) {
                     borderRadius: T.radius,
                     background: hexColor,
                     border: `2px solid ${T.border2}`,
-                    boxShadow: `0 0 20px ${hexColor}55`,
                     pointerEvents: 'none',
                   }}
                 />
               </label>
               <span style={{
-                fontFamily: T.mono, fontSize: 9,
-                color: T.muted, letterSpacing: '0.06em',
+                fontFamily: T.font, fontSize: 12,
+                color: T.muted,
                 userSelect: 'none',
               }}>
                 {hexColor.toUpperCase()}
@@ -285,14 +220,14 @@ export default function BottomPanel({ ws }: Props) {
             {/* Non-RGB channels (strobe, auto, speed, etc.) stay as sliders */}
             {nonRgbChannels.map(([name]) => {
               const accent = CHANNEL_COLORS[name] ?? T.muted;
-              const label  = CHANNEL_LABELS[name] ?? name.slice(0, 3).toUpperCase();
+              const label  = channelLabel(name);
               const val    = (p as unknown as Record<string, number>)[name] ?? 0;
               return (
                 <div
                   key={name}
-                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, width: 44 }}
+                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, width: colW }}
                 >
-                  <span style={{ fontFamily: T.mono, fontSize: 8, color: accent, letterSpacing: '0.08em' }}>
+                  <span style={{ ...stripLabel, color: accent }}>
                     {label}
                   </span>
                   <div style={{ flex: 1, width: '100%' }}>
@@ -300,6 +235,7 @@ export default function BottomPanel({ ws }: Props) {
                       value={val}
                       color={accent}
                       showRaw
+                      label={name}
                       onChange={(v) => sendParams({ [name]: v } as Partial<FixtureParams>)}
                     />
                   </div>
@@ -312,14 +248,14 @@ export default function BottomPanel({ ws }: Props) {
           <div style={{ flex: 1, display: 'flex', gap: 6, alignItems: 'stretch' }}>
             {channelParams.map(([name]) => {
               const accent = CHANNEL_COLORS[name] ?? T.muted;
-              const label  = CHANNEL_LABELS[name] ?? name.slice(0, 3).toUpperCase();
+              const label  = channelLabel(name);
               const val    = (p as unknown as Record<string, number>)[name] ?? 0;
               return (
                 <div
                   key={name}
-                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, width: 44 }}
+                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, width: colW }}
                 >
-                  <span style={{ fontFamily: T.mono, fontSize: 8, color: accent, letterSpacing: '0.08em' }}>
+                  <span style={{ ...stripLabel, color: accent }}>
                     {label}
                   </span>
                   <div style={{ flex: 1, width: '100%' }}>
@@ -327,6 +263,7 @@ export default function BottomPanel({ ws }: Props) {
                       value={val}
                       color={accent}
                       showRaw
+                      label={name}
                       onChange={(v) => sendParams({ [name]: v } as Partial<FixtureParams>)}
                     />
                   </div>
@@ -334,8 +271,8 @@ export default function BottomPanel({ ws }: Props) {
               );
             })}
             {channelParams.length === 0 && (
-              <span style={{ fontFamily: T.mono, fontSize: 10, color: T.dim, alignSelf: 'center' }}>
-                No colour channels
+              <span style={{ fontFamily: T.font, fontSize: 12, color: T.dim, alignSelf: 'center' }}>
+                No color channels
               </span>
             )}
           </div>
@@ -366,16 +303,19 @@ export default function BottomPanel({ ws }: Props) {
         </>
       )}
 
-      <Divider orientation="vertical" />
+    </>
+  );
 
-      {/* ── Section C: Fixture info ───────────────────────────────────────── */}
+  // Section C: fixture info + quick actions
+  const info = (
       <section
         style={{
           flex: 1,
-          padding: '12px 20px',
+          padding: stacked ? '10px 14px' : '12px 20px',
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'center',
+          borderBottom: stacked ? `1px solid ${T.border}` : 'none',
           gap: 0,
         }}
       >
@@ -385,12 +325,10 @@ export default function BottomPanel({ ws }: Props) {
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
               <div
                 style={{
-                  width: 14,
-                  height: 14,
-                  borderRadius: 3,
-                  background: blackout
-                    ? '#111'
-                    : `rgb(${Math.round(p.red * p.dimmer / 255)},${Math.round(p.green * p.dimmer / 255)},${Math.round(p.blue * p.dimmer / 255)})`,
+                  width: 18,
+                  height: 18,
+                  borderRadius: '50%',
+                  background: rgb(fixtureLight(params, profile, blackout)),
                   border: `1px solid ${T.border2}`,
                   flexShrink: 0,
                 }}
@@ -400,8 +338,8 @@ export default function BottomPanel({ ws }: Props) {
               </span>
               {multiSelect && (
                 <span style={{
-                  fontFamily: T.mono, fontSize: 10, color: T.accent,
-                  background: `${T.accent}22`, border: `1px solid ${T.accent}55`,
+                  fontFamily: T.font, fontSize: 12, color: T.text,
+                  background: T.selectDim, border: `1px solid ${T.select}`,
                   borderRadius: T.radiusSm, padding: '1px 7px',
                 }}>
                   +{selectedIds.length - 1} more
@@ -411,18 +349,18 @@ export default function BottomPanel({ ws }: Props) {
 
             {/* Badges */}
             <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
-              {!multiSelect && <Badge>{`ch ${fixture.address}–${fixture.address + (profile?.channelCount ?? 1) - 1}`}</Badge>}
+              {!multiSelect && <Badge>{`${(fixture.universe ?? 1) > 1 ? `U${fixture.universe} ` : ''}ch ${fixture.address}–${fixture.address + (profile?.channelCount ?? 1) - 1}`}</Badge>}
               {!multiSelect && <Badge>{profile?.name ?? fixture.profileId}</Badge>}
-              {multiSelect && <Badge variant="accent">{selectedIds.length} fixtures — Shift+click to adjust</Badge>}
+              {multiSelect && <Badge variant="accent">{selectedIds.length} fixtures</Badge>}
             </div>
 
             {/* Quick action buttons */}
             <div style={{ display: 'flex', gap: 8 }}>
-              <QuickButton label="Full White" accent={T.accent} onClick={() => sendParams({ dimmer: 255, red: 255, green: 255, blue: 255 })} />
-              <QuickButton label="Off" accent={T.muted} onClick={() => sendParams({ dimmer: 0 })} />
+              <QuickButton label="Full white" accent={T.textSub} onClick={() => sendParams({ dimmer: 255, red: 255, green: 255, blue: 255 })} />
+              <QuickButton label="Off" accent={T.textSub} onClick={() => sendParams({ dimmer: 0 })} />
               <QuickButton
-                label="⚡ Flash"
-                accent="#ffd54f"
+                label="Flash"
+                accent={T.textSub}
                 onPointerDown={(e) => {
                   e.currentTarget.setPointerCapture(e.pointerId);
                   if (selectedIds.length === 0) return;
@@ -436,19 +374,54 @@ export default function BottomPanel({ ws }: Props) {
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span style={{ fontFamily: T.mono, fontSize: 20, color: T.dim }}>
+              <span style={{ fontFamily: T.font, fontSize: 20, color: T.dim }}>
                 {fixtureCount}
               </span>
-              <span style={{ fontFamily: T.mono, fontSize: 11, color: T.dim }}>
+              <span style={{ fontFamily: T.font, fontSize: 12, color: T.dim }}>
                 fixture{fixtureCount !== 1 ? 's' : ''} patched
               </span>
             </div>
-            <div style={{ fontFamily: T.mono, fontSize: 10, color: T.dim, opacity: 0.6 }}>
-              {fixtureCount > 0 ? 'Click or drag a fixture to select it' : 'Add fixtures in the Patch tab'}
+            <div style={{ fontFamily: T.font, fontSize: 12, color: T.dim }}>
+              {fixtureCount > 0 ? (coarse ? 'Tap a fixture to control it' : 'Click or drag a fixture to select it') : 'Add fixtures in Settings, under Patch'}
             </div>
           </div>
         )}
       </section>
+  );
+
+  if (stacked) {
+    // Phone: who's selected + quick actions on top, faders below (scrolls sideways)
+    return (
+      <div
+        style={{
+          background: T.surface,
+          borderTop: `1px solid ${T.border}`,
+          display: 'flex',
+          flexDirection: 'column',
+          flexShrink: 0,
+        }}
+      >
+        {info}
+        <div style={{ display: 'flex', height: 210, overflowX: 'auto', overflowY: 'hidden' }}>{faders}</div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      style={{
+        height: T.bottomPanH,
+        minHeight: T.bottomPanH,
+        background: T.surface,
+        borderTop: `1px solid ${T.border}`,
+        display: 'flex',
+        flexShrink: 0,
+        overflow: 'hidden',
+      }}
+    >
+      {faders}
+      <Divider orientation="vertical" />
+      {info}
     </div>
   );
 }
@@ -463,12 +436,12 @@ function ViewToggleBtn({
       style={{
         width: 22, height: 18,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-        background: active ? `${T.accent}22` : 'transparent',
-        border: `1px solid ${active ? T.accent : T.border}`,
+        background: active ? T.selectDim : 'transparent',
+        border: `1px solid ${active ? T.select : T.border}`,
         borderRadius: T.radiusSm,
-        color: active ? T.accent : T.dim,
-        fontFamily: T.mono,
-        fontSize: 11,
+        color: active ? T.text : T.muted,
+        fontFamily: T.font,
+        fontSize: 12,
         cursor: 'pointer',
         lineHeight: 1,
         padding: 0,
@@ -502,8 +475,8 @@ function QuickButton({
         border: `1px solid ${T.border2}`,
         borderRadius: T.radiusSm,
         color: accent,
-        fontFamily: T.mono,
-        fontSize: 11,
+        fontFamily: T.font,
+        fontSize: 12,
         fontWeight: 600,
         cursor: 'pointer',
         transition: 'border-color 0.1s',

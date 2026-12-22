@@ -25,7 +25,7 @@ export class ArtNetOutput implements DMXOutput {
   // Pre-allocated 530-byte packet
   private readonly packet = Buffer.alloc(530, 0);
 
-  constructor(host = '255.255.255.255', universe = 0) {
+  constructor(host = '255.255.255.255', universe = 0, private readonly port = ARTNET_PORT) {
     this.host = host;
     this.universe = universe & 0x7fff;
 
@@ -51,7 +51,7 @@ export class ArtNetOutput implements DMXOutput {
       this.socket!.on('error', reject);
     });
     try { this.socket.setBroadcast(true); } catch { /* ignore */ }
-    console.log(`[DMX] Art-Net output → ${this.host}:${ARTNET_PORT} universe ${this.universe}`);
+    console.log(`[DMX] Art-Net output → ${this.host}:${this.port} universe ${this.universe}`);
   }
 
   send(universe: Uint8Array): void {
@@ -59,12 +59,17 @@ export class ArtNetOutput implements DMXOutput {
     this.packet[12] = this.seq;
     this.seq = (this.seq % 255) + 1;
     this.packet.set(universe, 18);
-    this.socket.send(this.packet, 0, 530, ARTNET_PORT, this.host);
+    this.socket.send(this.packet, 0, 530, this.port, this.host);
   }
 
-  close(): void {
+  close(): Promise<void> {
+    const socket = this.socket;
     this.send(new Uint8Array(512)); // zero frame
-    this.socket?.close();
     this.socket = null;
+    if (!socket) return Promise.resolve();
+    // Closing right after send() drops the packet, which left fixtures lit
+    return new Promise((resolve) => {
+      setTimeout(() => socket.close(() => resolve()), 50);
+    });
   }
 }

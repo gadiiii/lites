@@ -9,14 +9,18 @@
  * live control and preset scoping.
  *
  * Address arithmetic:
- *   universe index (0-based) = fixture.address - 1 + profile.params[paramName]
- *
- * This -1 conversion happens ONLY here, nowhere else in the codebase.
+ *   handled by channelIndex() in dmxEngine.ts, which also knows the universe.
  */
 
 import { randomUUID } from 'crypto';
-import { FixtureDef, FixtureParams, Group, Profile, ShowState } from '@lites/shared';
-import { DmxEngine } from './dmxEngine.js';
+import { usedUniverses, FixtureDef, FixtureParams, Group, Profile, ShowState } from '@lites/shared';
+import { DmxEngine, channelIndex } from './dmxEngine.js';
+
+/** Map key separator — param names can't contain NUL */
+const SEP = '\u0000';
+
+/** Additive colour emitters: scaled by master/blackout when a fixture has no dimmer channel. */
+const EMITTER_PARAMS = ['red', 'green', 'blue', 'white', 'amber', 'uv', 'lime', 'warmwhite', 'coldwhite'];
 
 export interface AddressConflict {
   fixtureId: string;
@@ -38,6 +42,18 @@ export class Patch {
    */
   private dirtyLive: Record<string, Record<string, number>> = {};
   private dirtyLiveCount = 0;
+
+  /** Set whenever base params change — tells the server the show needs saving. */
+  private baseChanged = false;
+
+  /**
+   * Overlay values written in the previous / current frame, keyed
+   * `fixtureId\0param`. Used to (a) only report overlay values that actually
+   * changed and (b) detect overlays that stopped, so clients get the base
+   * value back without any engine having to "restore" it.
+   */
+  private overlayPrev = new Map<string, number>();
+  private overlayCur = new Map<string, number>();
 
   private engine: DmxEngine;
 
@@ -72,17 +88,21 @@ export class Patch {
   getFixtureParams(): Record<string, FixtureParams> { return this.fixtureParams; }
   getGroups(): Record<string, Group> { return this.groups; }
   getProfile(profileId: string): Profile | undefined { return this.profiles[profileId]; }
+  /** Universes that have fixtures (always includes 1). */
+  getUniverses(): number[] { return usedUniverses(this.fixtures); }
   getFixture(fixtureId: string): FixtureDef | undefined { return this.fixtures[fixtureId]; }
 
   /**
-   * Check if a proposed address range conflicts with any existing fixture.
+   * Check if a proposed address range conflicts with any existing fixture
+   * in the same universe.
    * Returns an array of conflicting fixtures (empty = no conflict).
    * Optionally pass `excludeFixtureId` to ignore the fixture being updated.
    */
   checkAddressConflict(
     address: number,
     channelCount: number,
-    excludeFixtureId?: string
+    excludeFixtureId?: string,
+    universe = 1
   ): AddressConflict[] {
     const start = address;
     const end = address + channelCount - 1;
@@ -90,6 +110,7 @@ export class Patch {
 
     for (const fixture of Object.values(this.fixtures)) {
       if (fixture.id === excludeFixtureId) continue;
+      if ((fixture.universe ?? 1) !== universe) continue;
       const profile = this.profiles[fixture.profileId];
       if (!profile) continue;
       const fStart = fixture.address;
@@ -106,7 +127,11 @@ export class Patch {
    * Merges the new values into the stored params, writes to the universe buffer.
    * Returns the full merged params for the fixture.
    */
-  applyFixtureParams(fixtureId: string, params: Partial<FixtureParams>): FixtureParams | null {
+  applyFixtureParams(
+    fixtureId: string,
+    params: Partial<FixtureParams>,
+    opts: { live?: boolean } = {}
+  ): FixtureParams | null {
     const fixture = this.fixtures[fixtureId];
     if (!fixture) return null;
 
@@ -118,15 +143,20 @@ export class Patch {
     this.fixtureParams[fixtureId] = merged;
 
     this.engine.writeFixture(fixture, profile, merged);
-    for (const key of Object.keys(params)) {
-      this.markDirty(fixtureId, key, merged[key]);
+    this.baseChanged = true;
+    // Callers that broadcast the change themselves pass live:false so the
+    // ~10Hz live flush doesn't echo it a second time.
+    if (opts.live !== false) {
+      for (const key of Object.keys(params)) {
+        this.markDirty(fixtureId, key, merged[key]);
+      }
     }
     return merged;
   }
 
   /**
-   * Write a single raw param value to the universe buffer without touching fixtureParams.
-   * Used by the effects engine to overlay waveforms on top of base state.
+   * Write a frame-only overlay value (effects, timelines). Never touches the
+   * base layer or fixtureParams; only valid inside an overlay tick.
    */
   writeRawParam(fixtureId: string, paramName: string, value: number): void {
     const fixture = this.fixtures[fixtureId];
@@ -135,28 +165,44 @@ export class Patch {
     if (!profile) return;
     const offset = profile.params[paramName];
     if (offset === undefined) return;
-    const channelIndex = fixture.address - 1 + offset;
-    this.engine.writeRaw(channelIndex, value);
-    this.markDirty(fixtureId, paramName, Math.max(0, Math.min(255, Math.round(value))));
+    const written = this.engine.writeOverlay(channelIndex(fixture, offset), value);
+    const key = fixtureId + SEP + paramName;
+    this.overlayCur.set(key, written);
+    if (this.overlayPrev.get(key) !== written) this.markDirty(fixtureId, paramName, written);
+  }
+
+  /** Call before overlay processors run each frame. */
+  beginOverlayFrame(): void {
+    this.overlayCur.clear();
   }
 
   /**
-   * Restore a fixture's base param value to the universe (used when disabling effects).
+   * Call after overlay processors run. Anything overlaid last frame but not
+   * this one has been released — report its base value so clients converge.
    */
+  endOverlayFrame(): void {
+    for (const key of this.overlayPrev.keys()) {
+      if (this.overlayCur.has(key)) continue;
+      const sep = key.indexOf(SEP);
+      this.restoreBaseParam(key.slice(0, sep), key.slice(sep + 1));
+    }
+    const t = this.overlayPrev;
+    this.overlayPrev = this.overlayCur;
+    this.overlayCur = t;
+  }
+
+  /** Report a fixture's base value for a param to clients (e.g. after an overlay ends). */
   restoreBaseParam(fixtureId: string, paramName: string): void {
-    const fixture = this.fixtures[fixtureId];
-    if (!fixture) return;
-    const profile = this.profiles[fixture.profileId];
-    if (!profile) return;
-    const params = this.fixtureParams[fixtureId];
-    if (!params) return;
-    const value = params[paramName] ?? 0;
-    const offset = profile.params[paramName];
-    if (offset === undefined) return;
-    const channelIndex = fixture.address - 1 + offset;
-    this.engine.writeRaw(channelIndex, value);
-    // Broadcast the restored base value so clients converge after an effect stops
+    const value = this.fixtureParams[fixtureId]?.[paramName];
+    if (value === undefined) return;
     this.markDirty(fixtureId, paramName, value);
+  }
+
+  /** True (once) if base params changed since the last call. */
+  takeBaseChanged(): boolean {
+    const c = this.baseChanged;
+    this.baseChanged = false;
+    return c;
   }
 
   private markDirty(fixtureId: string, param: string, value: number): void {
@@ -183,12 +229,12 @@ export class Patch {
 
   // ── CRUD: Fixtures ─────────────────────────────────────────────────────────
 
-  addFixture(name: string, address: number, profileId: string): FixtureDef | null {
+  addFixture(name: string, address: number, profileId: string, universe = 1): FixtureDef | null {
     const profile = this.profiles[profileId];
     if (!profile) return null;
 
     const id = randomUUID().slice(0, 8);
-    const fixture: FixtureDef = { id, name, address, profileId };
+    const fixture: FixtureDef = { id, name, address, universe, profileId };
     this.fixtures[id] = fixture;
 
     this.fixtureParams[id] = this.defaultParams(profile);
@@ -196,7 +242,7 @@ export class Patch {
     return fixture;
   }
 
-  updateFixture(fixtureId: string, changes: { name?: string; address?: number; profileId?: string }): FixtureDef | null {
+  updateFixture(fixtureId: string, changes: { name?: string; address?: number; universe?: number; profileId?: string }): FixtureDef | null {
     const fixture = this.fixtures[fixtureId];
     if (!fixture) return null;
 
@@ -205,7 +251,7 @@ export class Patch {
       if (!newProfile) return null;
       this.clearFixtureFromUniverse(fixture);
       this.fixtureParams[fixtureId] = this.defaultParams(newProfile);
-    } else if (changes.address !== undefined) {
+    } else if (changes.address !== undefined || changes.universe !== undefined) {
       this.clearFixtureFromUniverse(fixture);
     }
 
@@ -307,12 +353,16 @@ export class Patch {
   private clearFixtureFromUniverse(fixture: FixtureDef): void {
     const profile = this.profiles[fixture.profileId];
     if (!profile) return;
-    const base = fixture.address - 1;
     for (let i = 0; i < profile.channelCount; i++) {
-      this.engine.writeRaw(base + i, 0);
+      this.engine.writeRaw(channelIndex(fixture, i), 0);
     }
   }
 
+  /**
+   * Tell the engine which channels carry light, for grand master + blackout.
+   * A fixture with a dimmer channel is controlled through it; one without
+   * (e.g. a plain RGB bar) has its emitter channels scaled directly.
+   */
   private updateDimmerIndices(): void {
     const indices: number[] = [];
     for (const fixture of Object.values(this.fixtures)) {
@@ -320,9 +370,14 @@ export class Patch {
       if (!profile) continue;
       const dimmerOffset = profile.params['dimmer'];
       if (dimmerOffset !== undefined) {
-        indices.push(fixture.address - 1 + dimmerOffset);
+        indices.push(channelIndex(fixture, dimmerOffset));
+        continue;
+      }
+      for (const name of EMITTER_PARAMS) {
+        const off = profile.params[name];
+        if (off !== undefined) indices.push(channelIndex(fixture, off));
       }
     }
-    this.engine.registerDimmerIndices(indices);
+    this.engine.registerIntensityIndices(indices);
   }
 }

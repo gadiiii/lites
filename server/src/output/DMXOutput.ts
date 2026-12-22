@@ -1,7 +1,8 @@
 /** Common interface for all DMX output drivers */
 export interface DMXOutput {
   open(): Promise<void>;
-  /** Send a 512-byte universe buffer to the physical output */
+  /** Send one 512-byte universe to the physical output */
   send(universe: Uint8Array): void;
-  close(): void;
+  /** Send a final dark frame and release the output. Resolves once released. */
+  close(): void | Promise<void>;
 }

@@ -1,58 +1,91 @@
 /**
  * dmxEngine.ts
  *
- * Owns the authoritative DMX universe buffer and drives a pluggable output
- * driver at a configurable frame rate.
+ * Owns the DMX buffer and drives the output at a fixed rate.
  *
- * The output driver interface (DMXOutput) decouples this engine from any
- * specific hardware protocol. Drivers: ENTTEC USB Pro, Art-Net, sACN, Null.
+ * All universes live in one flat buffer, 512 channels each, so every layer
+ * below works the same however many there are. OutputRouter splits it up.
+ *
+ * Every frame is composed in layers, lowest priority first:
+ *
+ *   1. base      — `universe`: the programmer's look (fixture params, written
+ *                  by direct edits, preset/cue fades, MIDI, OSC). Persistent.
+ *   2. base procs — fade + cuelist engines advance and write into `universe`.
+ *   3. overlays  — effects and timelines write into the frame buffer only, via
+ *                  writeOverlay(). Nothing they write survives the frame, so
+ *                  stopping an effect needs no "restore" bookkeeping.
+ *   4. master    — grand master scales intensity channels.
+ *   5. blackout  — forces intensity channels to zero (pan/tilt/gobo untouched,
+ *                  so moving heads don't swing home on blackout).
  *
  * If the driver fails to open (no hardware), the engine continues to maintain
  * the buffer in memory — useful for dev/test without physical gear.
  */
 
 import type { DMXOutput } from './output/DMXOutput.js';
-import { FixtureDef, FixtureParams, Profile } from '@lites/shared';
+import { DMX_CHANNELS, MAX_UNIVERSES, FixtureDef, FixtureParams, Profile } from '@lites/shared';
 
-const DMX_CHANNELS = 512;
-const ZERO_UNIVERSE = new Uint8Array(DMX_CHANNELS); // reused for blackout frames
+const BUFFER_SIZE = DMX_CHANNELS * MAX_UNIVERSES;
+const ZERO_UNIVERSE = new Uint8Array(BUFFER_SIZE); // reused for shutdown frames
+
+type TickFn = (nowMs: number) => void;
+
+function clamp255(v: number): number {
+  return v <= 0 ? 0 : v >= 255 ? 255 : Math.round(v);
+}
+
+/**
+ * Buffer index of a fixture's channel, or -1 when it falls outside the
+ * fixture's universe: channels past 512 must never spill into the next one.
+ * This is the only place 1-indexed addresses become buffer positions.
+ */
+export function channelIndex(fixture: FixtureDef, offset: number): number {
+  const universe = fixture.universe ?? 1;
+  const channel = fixture.address - 1 + offset;
+  if (!Number.isInteger(universe) || universe < 1 || universe > MAX_UNIVERSES) return -1;
+  if (channel < 0 || channel >= DMX_CHANNELS) return -1;
+  return (universe - 1) * DMX_CHANNELS + channel;
+}
 
 export class DmxEngine {
-  /** Authoritative DMX universe: indices 0–511 map to channels 1–512 */
-  readonly universe = new Uint8Array(DMX_CHANNELS);
+  /** Base layer: indices 0–511 are universe 1, 512–1023 universe 2, and so on */
+  readonly universe = new Uint8Array(BUFFER_SIZE);
 
   private blackoutActive = false;
 
-  /**
-   * Grand master dimmer: 0–255. Applied to all dimmer channels at frame-build
-   * time — stored universe values are never modified.
-   */
+  /** Grand master: 0–255, applied to intensity channels at frame-build time. */
   private masterDimmer = 255;
 
-  /** Which universe indices are "dimmer" channels (zeroed on blackout, scaled by master) */
-  private dimmerIndices: number[] = [];
+  /** Universe indices that carry light output (scaled by master, zeroed by blackout). */
+  private intensityIndices: Uint16Array = new Uint16Array(0);
 
-  private output: DMXOutput;
-  private tickInterval: ReturnType<typeof setInterval> | null = null;
+  private readonly output: DMXOutput;
+  private tickTimer: ReturnType<typeof setTimeout> | null = null;
+  private running = false;
   private fps: number;
+  private nextFrameAt = 0;
 
-  /** Pre-allocated output buffer — avoids allocating per tick */
-  private readonly outputBuffer = new Uint8Array(DMX_CHANNELS);
+  /** The frame being composed / last frame sent. Pre-allocated: no per-tick garbage. */
+  private readonly frame = new Uint8Array(BUFFER_SIZE);
+  /** True only while overlay processors run — writeOverlay is ignored otherwise. */
+  private composing = false;
 
-  /**
-   * Registered processors called every tick before the frame is sent.
-   * Effects engine and cuelist engine register here.
-   */
-  private tickProcessors: Array<(nowMs: number) => void> = [];
+  private baseProcessors: TickFn[] = [];
+  private overlayProcessors: TickFn[] = [];
 
   constructor(fps: number, output: DMXOutput) {
     this.fps = fps;
     this.output = output;
   }
 
-  /** Register a function to be called every DMX tick (before frame output) */
-  registerTickProcessor(fn: (nowMs: number) => void): void {
-    this.tickProcessors.push(fn);
+  /** Register a processor that mutates the base layer (fades, cuelists). */
+  registerTickProcessor(fn: TickFn): void {
+    this.baseProcessors.push(fn);
+  }
+
+  /** Register a processor that writes frame-only overlays (effects, timelines). Later = higher priority. */
+  registerOverlayProcessor(fn: TickFn): void {
+    this.overlayProcessors.push(fn);
   }
 
   /** Open the current output driver */
@@ -61,121 +94,135 @@ export class DmxEngine {
   }
 
   /**
-   * Hot-swap the output driver at runtime (e.g. switching from ENTTEC to Art-Net).
-   * Closes the current driver first, then opens the new one.
+   * Start the frame loop. Uses a self-correcting setTimeout chain scheduled
+   * against absolute target times, so the rate doesn't drift the way a bare
+   * setInterval does; if the process stalls, missed frames are skipped rather
+   * than burst-sent.
    */
-  async switchOutput(newOutput: DMXOutput): Promise<void> {
-    this.output.close();
-    this.output = newOutput;
-    await this.output.open();
-    console.log('[DMX] Output driver switched.');
-  }
-
   startTick(): void {
-    if (this.tickInterval) return;
-    const intervalMs = Math.round(1000 / this.fps);
-    this.tickInterval = setInterval(() => this.tick(), intervalMs);
-    console.log(`[DMX] Tick loop started at ${this.fps} fps (${intervalMs} ms interval).`);
+    if (this.running) return;
+    this.running = true;
+    const intervalMs = 1000 / this.fps;
+    this.nextFrameAt = performance.now();
+    const loop = () => {
+      if (!this.running) return;
+      this.tick(Date.now());
+      const now = performance.now();
+      this.nextFrameAt += intervalMs;
+      if (this.nextFrameAt < now) this.nextFrameAt = now + intervalMs; // fell behind: resync
+      this.tickTimer = setTimeout(loop, this.nextFrameAt - now);
+    };
+    loop();
+    console.log(`[DMX] Tick loop started at ${this.fps} fps (${intervalMs.toFixed(1)} ms interval).`);
   }
 
   stopTick(): void {
-    if (this.tickInterval) {
-      clearInterval(this.tickInterval);
-      this.tickInterval = null;
+    this.running = false;
+    if (this.tickTimer) {
+      clearTimeout(this.tickTimer);
+      this.tickTimer = null;
     }
   }
 
-  /** Register which absolute channel indices (0-based) are dimmer channels */
-  registerDimmerIndices(indices: number[]): void {
-    this.dimmerIndices = indices;
+  /** Register which absolute channel indices (0-based) carry intensity. */
+  registerIntensityIndices(indices: number[]): void {
+    this.intensityIndices = Uint16Array.from(indices.filter((i) => i >= 0 && i < BUFFER_SIZE));
   }
 
-  /**
-   * Set the grand master dimmer level (0–255).
-   * Applied as a multiplier to dimmer channels at frame-output time.
-   * Stored universe values are not touched.
-   */
+  /** @deprecated alias kept for callers that predate intensity tracking */
+  registerDimmerIndices(indices: number[]): void {
+    this.registerIntensityIndices(indices);
+  }
+
   setMasterDimmer(value: number): void {
-    this.masterDimmer = Math.max(0, Math.min(255, Math.round(value)));
+    this.masterDimmer = clamp255(value);
   }
 
   getMasterDimmer(): number {
     return this.masterDimmer;
   }
 
-  /** Write fixture params into the universe buffer */
+  /** Write fixture params into the base layer */
   writeFixture(fixture: FixtureDef, profile: Profile, params: Partial<FixtureParams>): void {
-    const base = fixture.address - 1; // convert 1-indexed DMX address to 0-indexed
-    for (const [paramName, offset] of Object.entries(profile.params)) {
-      if (paramName in params) {
-        const value = params[paramName as keyof FixtureParams] as number;
-        const channelIndex = base + offset;
-        if (channelIndex >= 0 && channelIndex < DMX_CHANNELS) {
-          this.universe[channelIndex] = Math.max(0, Math.min(255, Math.round(value)));
-        }
-      }
+    const p = params as Record<string, number | undefined>;
+    for (const paramName in profile.params) {
+      const value = p[paramName];
+      if (value === undefined) continue;
+      this.writeRaw(channelIndex(fixture, profile.params[paramName]), value);
     }
   }
 
-  /** Zero the whole universe buffer (used before rehydrating from a restored show state) */
+  /** Zero the whole base layer (used before rehydrating from a restored show state) */
   clearUniverse(): void {
     this.universe.fill(0);
   }
 
-  /** Write a single channel value directly to the universe buffer */
-  writeRaw(channelIndex: number, value: number): void {
-    if (channelIndex >= 0 && channelIndex < DMX_CHANNELS) {
-      this.universe[channelIndex] = Math.max(0, Math.min(255, Math.round(value)));
+  /** Write a single channel value directly to the base layer */
+  writeRaw(index: number, value: number): void {
+    if (index >= 0 && index < BUFFER_SIZE) {
+      this.universe[index] = clamp255(value);
     }
+  }
+
+  /**
+   * Write a frame-only value (effects, timelines). Only honoured while overlay
+   * processors are running; returns the clamped value actually written.
+   */
+  writeOverlay(index: number, value: number): number {
+    const v = clamp255(value);
+    if (this.composing && index >= 0 && index < BUFFER_SIZE) {
+      this.frame[index] = v;
+    }
+    return v;
   }
 
   isBlackout(): boolean {
     return this.blackoutActive;
   }
 
-  /**
-   * Activate or deactivate blackout.
-   * The universe buffer is never touched — it always reflects live fixture state.
-   * When active, tick() sends a zeroed frame instead of copying from universe,
-   * so any param changes made during blackout are preserved and take effect on
-   * deactivation without losing data.
-   */
+  /** Blackout zeroes intensity at output time; the base layer is never touched. */
   setBlackout(active: boolean): void {
-    if (active === this.blackoutActive) return;
     this.blackoutActive = active;
   }
 
-  /** Called every tick: runs processors then builds and sends the output frame */
-  private tick(): void {
-    const now = Date.now();
-
-    // Run registered tick processors (effects, cuelist fades, timeline playback)
-    for (const proc of this.tickProcessors) {
-      try {
-        proc(now);
-      } catch (e) {
-        console.error('[DMX] Tick processor error:', e);
-      }
+  /**
+   * Compose one frame from all layers and return it. Exposed for tests;
+   * the returned buffer is reused on the next call.
+   */
+  renderFrame(nowMs: number): Uint8Array {
+    for (const proc of this.baseProcessors) {
+      try { proc(nowMs); } catch (e) { console.error('[DMX] Tick processor error:', e); }
     }
 
+    this.frame.set(this.universe);
+
+    this.composing = true;
+    for (const proc of this.overlayProcessors) {
+      try { proc(nowMs); } catch (e) { console.error('[DMX] Overlay processor error:', e); }
+    }
+    this.composing = false;
+
+    const idx = this.intensityIndices;
     if (this.blackoutActive) {
-      // Send a zero frame — universe is untouched so live state is preserved.
-      this.output.send(ZERO_UNIVERSE);
-    } else {
-      // Copy live universe into the output buffer, then apply master dimmer
-      this.outputBuffer.set(this.universe);
-      if (this.masterDimmer < 255 && this.dimmerIndices.length > 0) {
-        const scale = this.masterDimmer / 255;
-        for (const idx of this.dimmerIndices) {
-          this.outputBuffer[idx] = Math.round(this.outputBuffer[idx] * scale);
-        }
-      }
-      this.output.send(this.outputBuffer);
+      for (let i = 0; i < idx.length; i++) this.frame[idx[i]] = 0;
+    } else if (this.masterDimmer < 255) {
+      const scale = this.masterDimmer / 255;
+      for (let i = 0; i < idx.length; i++) this.frame[idx[i]] = Math.round(this.frame[idx[i]] * scale);
     }
+    return this.frame;
+  }
+
+  /** The most recently composed frame (what the fixtures are showing). */
+  getFrame(): Uint8Array {
+    return this.frame;
+  }
+
+  private tick(nowMs: number): void {
+    this.output.send(this.renderFrame(nowMs));
   }
 
   /**
-   * Zero all 512 channels and send one frame synchronously.
+   * Zero every channel and send one frame synchronously.
    * Call this before closing the output so fixtures go dark on shutdown.
    */
   sendBlackout(): void {
@@ -183,8 +230,8 @@ export class DmxEngine {
     this.output.send(ZERO_UNIVERSE);
   }
 
-  close(): void {
+  async close(): Promise<void> {
     this.stopTick();
-    this.output.close(); // driver handles sending a final zero frame
+    await this.output.close(); // driver handles sending a final zero frame
   }
 }

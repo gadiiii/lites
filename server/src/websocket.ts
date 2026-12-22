@@ -15,13 +15,21 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { z } from 'zod';
 import {
   ClientMessage,
+  CONTROL_MESSAGE_TYPES,
+  ControlCueRef,
+  ControlStatus,
   CuelistsUpdateMsg,
   DmxUpdateMsg,
   EffectsUpdateMsg,
+  TempoUpdateMsg,
+  SPREAD_MODES,
+  TEMPO_MIN,
+  TEMPO_MAX,
   FixtureParams,
   Group,
   MidiMapping,
-  OutputDriverConfig,
+  MAX_UNIVERSES,
+  OutputDriverUpdateMsg,
   OscConfig,
   PatchUpdateMsg,
   PresetsUpdateMsg,
@@ -43,13 +51,16 @@ import { MidiEngine } from './midi.js';
 import { OscServer } from './osc.js';
 import { Auth } from './auth.js';
 import { UndoManager } from './undo.js';
-import { createOutput } from './output/factory.js';
+import type { OutputRouter } from './output/OutputRouter.js';
+import { config } from './config.js';
 
 // ── Zod validation schemas ────────────────────────────────────────────────────
 
 const FixtureParamsPartialSchema = z.record(z.number().min(0).max(255));
 const FollowModeSchema = z.enum(['manual', 'follow', 'auto']);
 const OutputDriverTypeSchema = z.enum(['enttec-usb', 'artnet', 'sacn', 'null']);
+const OutputDriverConfigSchema = z.object({ driver: OutputDriverTypeSchema, serialPort: z.string().optional(), artnetIp: z.string().optional(), artnetUniverse: z.number().int().min(0).max(32767).optional(), sacnUniverse: z.number().int().min(1).max(63999).optional() });
+const UniverseSchema = z.number().int().min(1).max(MAX_UNIVERSES);
 const MidiTargetTypeSchema = z.enum(['fixtureParam', 'preset', 'blackout', 'cueGo', 'masterDimmer']);
 
 const MidiTargetSchema = z.object({
@@ -59,6 +70,20 @@ const MidiTargetSchema = z.object({
   presetId: z.string().optional(),
   cuelistId: z.string().optional(),
 });
+
+const EffectOptionsShape = {
+  rateBpm: z.number().min(1).max(1200).optional(),
+  min: z.number().min(0).max(255).optional(),
+  max: z.number().min(0).max(255).optional(),
+  phaseSpread: z.number().min(-360).max(360).optional(),
+  spreadMode: z.enum(SPREAD_MODES).optional(),
+  tempoSync: z.boolean().optional(),
+  tempoMultiplier: z.number().min(1 / 32).max(16).optional(),
+  hueFrom: z.number().min(0).max(360).optional(),
+  hueTo: z.number().min(0).max(360).optional(),
+  saturation: z.number().min(0).max(100).optional(),
+  size: z.number().min(0).max(100).optional(),
+};
 
 const TimelineEventSchema = z.object({
   time: z.number().min(0),
@@ -71,13 +96,17 @@ const TimelineEventSchema = z.object({
 const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('getState') }),
   z.object({ type: z.literal('setFixture'), fixtureId: z.string().min(1), params: FixtureParamsPartialSchema }),
+  z.object({ type: z.literal('setFixtures'), fixtures: z.record(FixtureParamsPartialSchema) }),
   z.object({ type: z.literal('moveFixture'), fixtureId: z.string().min(1), x: z.number(), y: z.number() }),
   z.object({ type: z.literal('setBlackout'), active: z.boolean() }),
+  z.object({ type: z.literal('toggleBlackout') }),
+  z.object({ type: z.literal('adjustMasterDimmer'), delta: z.number().min(-255).max(255) }),
+  z.object({ type: z.literal('setGroup'), groupId: z.string().min(1), params: FixtureParamsPartialSchema }),
   z.object({ type: z.literal('setMasterDimmer'), value: z.number().min(0).max(255) }),
 
   // Patch CRUD
-  z.object({ type: z.literal('addFixture'), name: z.string().min(1), address: z.number().int().min(1).max(512), profileId: z.string().min(1) }),
-  z.object({ type: z.literal('updateFixture'), fixtureId: z.string().min(1), changes: z.object({ name: z.string().min(1).optional(), address: z.number().int().min(1).max(512).optional(), profileId: z.string().min(1).optional() }) }),
+  z.object({ type: z.literal('addFixture'), name: z.string().min(1), address: z.number().int().min(1).max(512), universe: UniverseSchema.optional(), profileId: z.string().min(1) }),
+  z.object({ type: z.literal('updateFixture'), fixtureId: z.string().min(1), changes: z.object({ name: z.string().min(1).optional(), address: z.number().int().min(1).max(512).optional(), universe: UniverseSchema.optional(), profileId: z.string().min(1).optional() }) }),
   z.object({ type: z.literal('deleteFixture'), fixtureId: z.string().min(1) }),
   z.object({ type: z.literal('addProfile'), name: z.string().min(1), channelCount: z.number().int().min(1).max(512), params: z.record(z.number().int().min(0).max(511)) }),
   z.object({ type: z.literal('updateProfile'), profileId: z.string().min(1), changes: z.object({ name: z.string().min(1).optional(), channelCount: z.number().int().min(1).max(512).optional(), params: z.record(z.number().int().min(0).max(511)).optional() }) }),
@@ -97,8 +126,11 @@ const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('updatePreset'), presetId: z.string().min(1), fixtureIds: z.array(z.string()).optional() }),
 
   // Effects
-  z.object({ type: z.literal('addEffect'), templateId: z.string().min(1), fixtureIds: z.array(z.string()).min(1), rateBpm: z.number().optional(), min: z.number().min(0).max(255).optional(), max: z.number().min(0).max(255).optional(), phaseSpread: z.number().optional() }),
-  z.object({ type: z.literal('updateEffect'), instanceId: z.string().min(1), changes: z.object({ fixtureIds: z.array(z.string()).optional(), active: z.boolean().optional(), rateBpm: z.number().optional(), min: z.number().min(0).max(255).optional(), max: z.number().min(0).max(255).optional(), phaseSpread: z.number().optional() }) }),
+  z.object({ type: z.literal('addEffect'), templateId: z.string().min(1), fixtureIds: z.array(z.string()).min(1), ...EffectOptionsShape }),
+  z.object({ type: z.literal('updateEffect'), instanceId: z.string().min(1), changes: z.object({ fixtureIds: z.array(z.string()).min(1).optional(), active: z.boolean().optional(), ...EffectOptionsShape }) }),
+  z.object({ type: z.literal('tapTempo') }),
+  z.object({ type: z.literal('setTempo'), bpm: z.number().min(TEMPO_MIN).max(TEMPO_MAX) }),
+  z.object({ type: z.literal('adjustTempo'), delta: z.number().min(-TEMPO_MAX).max(TEMPO_MAX) }),
   z.object({ type: z.literal('removeEffect'), instanceId: z.string().min(1) }),
   z.object({ type: z.literal('toggleEffect'), instanceId: z.string().min(1), active: z.boolean() }),
 
@@ -120,7 +152,8 @@ const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('updateSimplePage'), config: z.object({ title: z.string(), columns: z.union([z.literal(2), z.literal(3), z.literal(4)]), tiles: z.array(z.object({ id: z.string(), type: z.enum(['preset', 'cuelistGo', 'blackout', 'flash', 'scene']), label: z.string(), color: z.string().optional(), order: z.number(), presetId: z.string().optional(), cuelistId: z.string().optional(), fixtureIds: z.array(z.string()).optional(), sceneValues: z.record(z.record(z.number())).optional(), fadeMs: z.number().min(0).max(60000).optional() })), defaultFadeMs: z.number().min(0).max(60000).optional() }) }),
 
   // Output driver
-  z.object({ type: z.literal('setOutputDriver'), config: z.object({ driver: OutputDriverTypeSchema, serialPort: z.string().optional(), artnetIp: z.string().optional(), artnetUniverse: z.number().int().min(0).max(32767).optional(), sacnUniverse: z.number().int().min(1).max(63999).optional() }) }),
+  z.object({ type: z.literal('setOutputDriver'), config: OutputDriverConfigSchema }),
+  z.object({ type: z.literal('setUniverseOutput'), universe: UniverseSchema, config: OutputDriverConfigSchema.nullable() }),
   z.object({ type: z.literal('getOutputDriver') }),
 
   // MIDI
@@ -162,8 +195,13 @@ const ClientMessageSchema = z.discriminatedUnion('type', [
 
 // ── WebSocket server ──────────────────────────────────────────────────────────
 
+/** A client with more than this queued is considered lagging (see broadcastVolatile). */
+const BACKPRESSURE_BYTES = 256 * 1024;
+
+const CONTROL_ALLOWED: Set<string> = new Set(CONTROL_MESSAGE_TYPES);
+
 const SIMPLE_ALLOWED: Set<string> = new Set([
-  'getState', 'setBlackout', 'recallPreset', 'cuelistGo', 'flash', 'applyScene',
+  'getState', 'setBlackout', 'toggleBlackout', 'recallPreset', 'cuelistGo', 'flash', 'applyScene',
 ]);
 
 export class WsServer {
@@ -178,10 +216,13 @@ export class WsServer {
   private midiEngine: MidiEngine;
   private oscServer: OscServer;
   private auth: Auth;
+  private outputs: OutputRouter;
 
   private showState: ShowState;
   private clientRoles = new WeakMap<WebSocket, 'admin' | 'simple'>();
   private flashSnapshot: Record<string, number> = {};
+  /** Clients skipped by broadcastVolatile because their send buffer was full. */
+  private laggingClients = new Set<WebSocket>();
   private undoManager = new UndoManager();
   /** ~10Hz broadcast of params written by effects/fades/timelines/MIDI/OSC */
   private liveFlushTimer: ReturnType<typeof setInterval> | null = null;
@@ -198,8 +239,10 @@ export class WsServer {
     midiEngine: MidiEngine,
     oscServer: OscServer,
     initialState: ShowState,
-    auth: Auth
+    auth: Auth,
+    outputs: OutputRouter
   ) {
+    this.outputs = outputs;
     this.engine = engine;
     this.patch = patch;
     this.persistence = persistence;
@@ -210,6 +253,7 @@ export class WsServer {
     this.midiEngine = midiEngine;
     this.oscServer = oscServer;
     this.showState = initialState;
+    effectsEngine.setPositionSource(() => this.showState.fixturePositions);
     this.auth = auth;
 
     this.wss = new WebSocketServer({
@@ -230,9 +274,13 @@ export class WsServer {
       this.clientRoles.set(ws, role);
       console.log(`[WS] ${role} client connected. Total: ${this.wss.clients.size}`);
       this.sendToClient(ws, this.buildStateMsg());
+      this.sendToClient(ws, this.tempoMsg());
       this.sendToClient(ws, { type: 'undoUpdate', available: this.undoManager.available, label: this.undoManager.peekLabel() });
       ws.on('message', (data) => { this.handleMessage(ws, data.toString()).catch((e) => console.error('[WS] handleMessage error:', e)); });
-      ws.on('close', () => console.log(`[WS] Client disconnected. Total: ${this.wss.clients.size}`));
+      ws.on('close', () => {
+        this.laggingClients.delete(ws);
+        console.log(`[WS] Client disconnected. Total: ${this.wss.clients.size}`);
+      });
       ws.on('error', (err) => console.error('[WS] Client error:', err.message));
     });
 
@@ -247,14 +295,56 @@ export class WsServer {
    * dirty set even with no clients connected to keep it from growing.
    */
   private flushLiveValues(): void {
+    // Cue fades, preset fades, MIDI and OSC change base params outside any
+    // WS handler — persist them too, or a restart would lose the look.
+    if (this.patch.takeBaseChanged()) {
+      this.syncStateFromPatch();
+      this.persistence.scheduleSave(this.showState);
+    }
+
     const dirty = this.patch.takeDirtyLive();
-    if (!dirty || this.wss.clients.size === 0) return;
-    this.broadcast({
+    if (this.wss.clients.size === 0) return;
+    this.resyncLaggingClients();
+    if (!dirty) return;
+    this.broadcastVolatile({
       type: 'dmxUpdate',
       fixtures: dirty,
       blackout: this.engine.isBlackout(),
       masterDimmer: this.engine.getMasterDimmer(),
     } as DmxUpdateMsg);
+  }
+
+  /**
+   * Send a high-rate, superseded-by-the-next-one message (live values). A
+   * client whose socket is backed up (slow phone, bad Wi-Fi) is skipped
+   * instead of queueing an ever-growing backlog on the server; it's marked
+   * stale and gets one full param snapshot once it drains.
+   */
+  private broadcastVolatile(msg: ServerMessage, exclude?: WebSocket): void {
+    const json = JSON.stringify(msg);
+    for (const client of this.wss.clients) {
+      if (client === exclude || client.readyState !== WebSocket.OPEN) continue;
+      if (client.bufferedAmount > BACKPRESSURE_BYTES) {
+        this.laggingClients.add(client);
+        continue;
+      }
+      client.send(json);
+    }
+  }
+
+  private resyncLaggingClients(): void {
+    if (this.laggingClients.size === 0) return;
+    for (const client of this.laggingClients) {
+      if (client.readyState !== WebSocket.OPEN) { this.laggingClients.delete(client); continue; }
+      if (client.bufferedAmount > BACKPRESSURE_BYTES) continue;
+      this.laggingClients.delete(client);
+      this.sendToClient(client, {
+        type: 'dmxUpdate',
+        fixtures: this.patch.getFixtureParams(),
+        blackout: this.engine.isBlackout(),
+        masterDimmer: this.engine.getMasterDimmer(),
+      } as DmxUpdateMsg);
+    }
   }
 
   close(timeoutMs = 1000): Promise<void> {
@@ -356,6 +446,101 @@ export class WsServer {
     }
   }
 
+  private setMasterDimmer(value: number): void {
+    const v = Math.max(0, Math.min(255, Math.round(value)));
+    this.engine.setMasterDimmer(v);
+    this.showState = { ...this.showState, masterDimmer: v };
+    this.persistence.scheduleSave(this.showState);
+    this.broadcast({ type: 'dmxUpdate', fixtures: {}, blackout: this.engine.isBlackout(), masterDimmer: v } as DmxUpdateMsg);
+  }
+
+  // ── Control API (HTTP) ────────────────────────────────────────────────────
+
+  /**
+   * Run one show-control command from the HTTP API (POST /api/control).
+   * Goes through the same validation and handlers as WebSocket messages, but
+   * only for CONTROL_MESSAGE_TYPES — editing the show needs the full UI.
+   */
+  async executeControl(input: unknown): Promise<{ ok: true } | { ok: false; code: string; error: string }> {
+    const result = ClientMessageSchema.safeParse(input);
+    if (!result.success) {
+      return { ok: false, code: 'VALIDATION_ERROR', error: result.error.issues.map((i) => `${i.path.join('.') || 'message'}: ${i.message}`).join('; ') };
+    }
+    const msg = result.data as ClientMessage;
+    if (!CONTROL_ALLOWED.has(msg.type)) {
+      return { ok: false, code: 'FORBIDDEN', error: `"${msg.type}" is not a control command` };
+    }
+    const missing = this.findMissingRef(msg);
+    if (missing) return { ok: false, code: 'NOT_FOUND', error: missing };
+    // A stand-in socket captures any error the handler reports
+    let failure: { code: string; error: string } | null = null;
+    const sink = {
+      readyState: WebSocket.OPEN,
+      bufferedAmount: 0,
+      send: (json: string) => {
+        const reply = JSON.parse(json) as ServerMessage;
+        if (reply.type === 'error' && !failure) failure = { code: reply.code, error: reply.message };
+      },
+    } as unknown as WebSocket;
+    this.clientRoles.set(sink, 'admin');
+    await this.dispatch(sink, msg);
+    if (failure) {
+      const f = failure as { code: string; error: string };
+      return { ok: false, code: f.code, error: f.error };
+    }
+    return { ok: true };
+  }
+
+  /** Some engines ignore unknown ids silently; HTTP callers deserve a 404. */
+  private findMissingRef(msg: ClientMessage): string | null {
+    const m = msg as unknown as Record<string, unknown>;
+    if (typeof m.cuelistId === 'string') {
+      const cl = this.cuelistEngine.getCuelists()[m.cuelistId];
+      if (!cl) return `Cuelist "${m.cuelistId}" not found`;
+      if (typeof m.cueId === 'string' && !cl.cues.some((c) => c.id === m.cueId)) return `Cue "${m.cueId}" not found`;
+    }
+    if (typeof m.presetId === 'string' && !this.showState.presets[m.presetId]) return `Preset "${m.presetId}" not found`;
+    if (typeof m.timelineId === 'string' && !this.timelineEngine.getTimelines()[m.timelineId]) return `Timeline "${m.timelineId}" not found`;
+    return null;
+  }
+
+  /** Compact show summary for external controllers (GET /api/status). */
+  getStatus(): ControlStatus {
+    const cuelists = this.cuelistEngine.getCuelists();
+    const playback = this.cuelistEngine.getPlayback();
+    const ref = (c: { id: string; number: number; label: string } | undefined): ControlCueRef | null =>
+      c ? { id: c.id, number: c.number, label: c.label } : null;
+    const templates = new Map(this.effectsEngine.getTemplates().map((t) => [t.id, t.name]));
+    const tlPlayback = this.timelineEngine.getPlayback();
+    return {
+      blackout: this.engine.isBlackout(),
+      masterDimmer: this.engine.getMasterDimmer(),
+      tempoBpm: this.effectsEngine.getTempo(),
+      cuelists: Object.values(cuelists).map((cl) => {
+        const pb = playback[cl.id];
+        const idx = pb?.activeCueId ? cl.cues.findIndex((c) => c.id === pb.activeCueId) : -1;
+        return {
+          id: cl.id,
+          name: cl.name,
+          activeCue: ref(idx >= 0 ? cl.cues[idx] : undefined),
+          nextCue: ref(cl.cues[idx + 1]),
+          fading: pb?.playing ?? false,
+        };
+      }),
+      presets: Object.values(this.showState.presets).map((p) => ({ id: p.id, name: p.name })),
+      groups: Object.values(this.patch.getGroups()).map((g) => ({ id: g.id, name: g.name, fixtureIds: g.fixtureIds })),
+      effects: this.effectsEngine.getInstances().map((e) => ({
+        id: e.id, name: templates.get(e.templateId) ?? e.templateId, active: e.active, fixtureIds: e.fixtureIds,
+      })),
+      timelines: Object.values(this.timelineEngine.getTimelines()).map((t) => ({
+        id: t.id, name: t.name,
+        playing: tlPlayback[t.id]?.playing ?? false,
+        positionMs: Math.round(tlPlayback[t.id]?.position ?? 0),
+        durationMs: t.duration, loop: t.loop,
+      })),
+    };
+  }
+
   /** Toggle blackout (called by MIDI/OSC) */
   toggleBlackout(): void {
     const active = !this.engine.isBlackout();
@@ -377,7 +562,11 @@ export class WsServer {
       return;
     }
 
-    const msg = result.data as ClientMessage;
+    await this.dispatch(ws, result.data as ClientMessage);
+  }
+
+  /** Route one validated message. `ws` receives any reply/error. */
+  private async dispatch(ws: WebSocket, msg: ClientMessage): Promise<void> {
     const role = this.clientRoles.get(ws) ?? 'simple';
     if (role === 'simple' && !SIMPLE_ALLOWED.has(msg.type)) {
       this.sendError(ws, 'FORBIDDEN', `Action "${msg.type}" not allowed for performer connections`);
@@ -389,7 +578,10 @@ export class WsServer {
         this.sendToClient(ws, this.buildStateMsg());
         break;
       case 'setFixture':
-        this.handleSetFixture(msg.fixtureId, msg.params as Partial<FixtureParams>);
+        this.handleSetFixtures(ws, { [msg.fixtureId]: msg.params as Partial<FixtureParams> });
+        break;
+      case 'setFixtures':
+        this.handleSetFixtures(ws, msg.fixtures as Record<string, Partial<FixtureParams>>);
         break;
       case 'moveFixture':
         this.handleMoveFixture(msg.fixtureId, msg.x, msg.y);
@@ -397,12 +589,22 @@ export class WsServer {
       case 'setBlackout':
         this.handleSetBlackout(msg.active);
         break;
-      case 'setMasterDimmer': {
-        const v = Math.max(0, Math.min(255, Math.round(msg.value)));
-        this.engine.setMasterDimmer(v);
-        this.showState = { ...this.showState, masterDimmer: v };
-        this.persistence.scheduleSave(this.showState);
-        this.broadcast({ type: 'dmxUpdate', fixtures: {}, blackout: this.engine.isBlackout(), masterDimmer: v } as DmxUpdateMsg);
+      case 'setMasterDimmer':
+        this.setMasterDimmer(msg.value);
+        break;
+      case 'adjustMasterDimmer':
+        this.setMasterDimmer(this.engine.getMasterDimmer() + msg.delta);
+        break;
+      case 'toggleBlackout':
+        this.toggleBlackout();
+        break;
+      case 'setGroup': {
+        const group = this.patch.getGroups()[msg.groupId];
+        if (!group) { this.sendError(ws, 'NOT_FOUND', 'Group not found'); break; }
+        const updates: Record<string, Partial<FixtureParams>> = {};
+        for (const id of group.fixtureIds) updates[id] = msg.params as Partial<FixtureParams>;
+        // Not excluded from the broadcast: the sender has no optimistic copy of group edits
+        this.handleSetFixtures(null, updates);
         break;
       }
 
@@ -411,12 +613,12 @@ export class WsServer {
         // Check for address conflicts (warn but don't block)
         const profile = this.patch.getProfile(msg.profileId);
         if (!profile) { this.sendError(ws, 'NOT_FOUND', 'Profile not found'); break; }
-        const conflicts = this.patch.checkAddressConflict(msg.address, profile.channelCount);
+        const conflicts = this.patch.checkAddressConflict(msg.address, profile.channelCount, undefined, msg.universe);
         if (conflicts.length > 0) {
           const names = conflicts.map((c) => `${c.fixtureName} (ch ${c.start}–${c.end})`).join(', ');
           this.sendError(ws, 'ADDRESS_CONFLICT', `Address overlaps: ${names}`);
         }
-        const fixture = this.patch.addFixture(msg.name, msg.address, msg.profileId);
+        const fixture = this.patch.addFixture(msg.name, msg.address, msg.profileId, msg.universe);
         if (!fixture) { this.sendError(ws, 'NOT_FOUND', 'Profile not found'); break; }
         const count = Object.keys(this.patch.getFixtures()).length;
         const col = (count - 1) % 5;
@@ -431,12 +633,15 @@ export class WsServer {
         break;
       }
       case 'updateFixture': {
-        if (msg.changes.address !== undefined || msg.changes.profileId !== undefined) {
+        if (msg.changes.address !== undefined || msg.changes.universe !== undefined || msg.changes.profileId !== undefined) {
           const fixture = this.patch.getFixture(msg.fixtureId);
           const profileId = msg.changes.profileId ?? fixture?.profileId ?? '';
           const profile = this.patch.getProfile(profileId);
-          if (profile && msg.changes.address !== undefined) {
-            const conflicts = this.patch.checkAddressConflict(msg.changes.address, profile.channelCount, msg.fixtureId);
+          if (profile && fixture) {
+            const conflicts = this.patch.checkAddressConflict(
+              msg.changes.address ?? fixture.address, profile.channelCount, msg.fixtureId,
+              msg.changes.universe ?? fixture.universe,
+            );
             if (conflicts.length > 0) {
               const names = conflicts.map((c) => `${c.fixtureName} (ch ${c.start}–${c.end})`).join(', ');
               this.sendError(ws, 'ADDRESS_CONFLICT', `Address overlaps: ${names}`);
@@ -573,7 +778,8 @@ export class WsServer {
 
       // ── Effects ────────────────────────────────────────────────────────────
       case 'addEffect': {
-        const inst = this.effectsEngine.addInstance(msg.templateId, msg.fixtureIds, { rateBpm: msg.rateBpm, min: msg.min, max: msg.max, phaseSpread: msg.phaseSpread });
+        const { type: _type, templateId, fixtureIds, ...options } = msg;
+        const inst = this.effectsEngine.addInstance(templateId, fixtureIds, options);
         if (!inst) { this.sendError(ws, 'NOT_FOUND', 'Effect template not found'); break; }
         this.syncEffectInstances();
         this.persistence.scheduleSave(this.showState);
@@ -604,6 +810,10 @@ export class WsServer {
         this.broadcast({ type: 'effectsUpdate', effectInstances: this.effectsEngine.getInstances() } as EffectsUpdateMsg);
         break;
       }
+
+      case 'tapTempo': this.effectsEngine.tapTempo(); this.publishTempo(); break;
+      case 'setTempo': this.effectsEngine.setTempo(msg.bpm); this.publishTempo(); break;
+      case 'adjustTempo': this.effectsEngine.setTempo(this.effectsEngine.getTempo() + msg.delta); this.publishTempo(); break;
 
       // ── Cuelists ───────────────────────────────────────────────────────────
       case 'addCuelist': this.cuelistEngine.addCuelist(msg.name); this.syncCuelists(); this.persistence.scheduleSave(this.showState); this.broadcastCuelistUpdate(); break;
@@ -646,10 +856,16 @@ export class WsServer {
 
       // ── Output driver ──────────────────────────────────────────────────────
       case 'setOutputDriver':
-        this.handleSetOutputDriver(msg.config as OutputDriverConfig);
+        await this.applyOutputs({ outputDriverConfig: msg.config }, () => this.outputs.setMain(msg.config));
         break;
+      case 'setUniverseOutput': {
+        const next = { ...this.showState.universeOutputs };
+        if (msg.config) next[msg.universe] = msg.config; else delete next[msg.universe];
+        await this.applyOutputs({ universeOutputs: next }, () => this.outputs.setOverride(msg.universe, msg.config));
+        break;
+      }
       case 'getOutputDriver':
-        this.sendToClient(ws, { type: 'outputDriverUpdate', config: this.showState.outputDriverConfig, driverStatus: 'connected' });
+        this.sendToClient(ws, this.outputMsg('connected'));
         break;
 
       // ── MIDI ───────────────────────────────────────────────────────────────
@@ -808,12 +1024,25 @@ export class WsServer {
     }
   }
 
-  private handleSetFixture(fixtureId: string, params: Partial<FixtureParams>): void {
-    const merged = this.patch.applyFixtureParams(fixtureId, params);
-    if (!merged) { console.warn(`[WS] setFixture: unknown fixture "${fixtureId}"`); return; }
-    this.showState = { ...this.showState, fixtureParams: { ...this.showState.fixtureParams, [fixtureId]: merged } };
+  /**
+   * Direct edits from a client. The sender already applied them optimistically,
+   * so it's excluded from the broadcast (a late echo would make its slider
+   * jump back), and they're kept out of the live flush for the same reason.
+   * Only the changed params go over the wire, not the fixture's full state.
+   */
+  private handleSetFixtures(sender: WebSocket | null, updates: Record<string, Partial<FixtureParams>>): void {
+    const changed: Record<string, Partial<FixtureParams>> = {};
+    for (const [fixtureId, params] of Object.entries(updates)) {
+      if (!this.patch.applyFixtureParams(fixtureId, params, { live: false })) {
+        console.warn(`[WS] setFixture: unknown fixture "${fixtureId}"`);
+        continue;
+      }
+      changed[fixtureId] = params;
+    }
+    if (Object.keys(changed).length === 0) return;
+    this.syncStateFromPatch();
     this.persistence.scheduleSave(this.showState);
-    this.broadcast({ type: 'dmxUpdate', fixtures: { [fixtureId]: merged }, blackout: this.engine.isBlackout(), masterDimmer: this.engine.getMasterDimmer() } as DmxUpdateMsg);
+    this.broadcastVolatile({ type: 'dmxUpdate', fixtures: changed, blackout: this.engine.isBlackout(), masterDimmer: this.engine.getMasterDimmer() } as DmxUpdateMsg, sender ?? undefined);
   }
 
   private handleMoveFixture(fixtureId: string, x: number, y: number): void {
@@ -832,17 +1061,33 @@ export class WsServer {
     this.broadcast({ type: 'dmxUpdate', fixtures, blackout: active, masterDimmer: this.engine.getMasterDimmer() } as DmxUpdateMsg);
   }
 
-  private async handleSetOutputDriver(cfg: OutputDriverConfig): Promise<void> {
+  private outputMsg(driverStatus: 'connected' | 'error'): OutputDriverUpdateMsg {
+    return {
+      type: 'outputDriverUpdate',
+      config: this.showState.outputDriverConfig,
+      universeOutputs: this.showState.universeOutputs ?? {},
+      driverStatus,
+    };
+  }
+
+  /** Save an output change, apply it, and tell everyone whether it opened. */
+  private async applyOutputs(
+    changes: Partial<Pick<ShowState, 'outputDriverConfig' | 'universeOutputs'>>,
+    apply: () => Promise<void>,
+  ): Promise<void> {
+    this.showState = { ...this.showState, ...changes };
+    this.persistence.scheduleSave(this.showState);
     try {
-      const newOutput = createOutput(cfg);
-      await this.engine.switchOutput(newOutput);
-      this.showState = { ...this.showState, outputDriverConfig: cfg };
-      this.persistence.scheduleSave(this.showState);
-      this.broadcast({ type: 'outputDriverUpdate', config: cfg, driverStatus: 'connected' });
-    } catch (e) {
-      console.error('[WS] Output driver switch failed:', e);
-      this.broadcast({ type: 'outputDriverUpdate', config: cfg, driverStatus: 'error' });
+      await apply();
+      this.broadcast(this.outputMsg('connected'));
+    } catch {
+      this.broadcast(this.outputMsg('error')); // the router already logged why
     }
+  }
+
+  /** Start or stop universes as fixtures move between them. */
+  private followPatchedUniverses(): void {
+    this.outputs.setUniverses(this.patch.getUniverses()).catch(() => this.broadcast(this.outputMsg('error')));
   }
 
   // ── Undo ──────────────────────────────────────────────────────────────────
@@ -875,13 +1120,18 @@ export class WsServer {
       ...snapshot,
       blackout: this.engine.isBlackout(),
       masterDimmer: this.engine.getMasterDimmer(),
+      tempoBpm: this.effectsEngine.getTempo(), // live control, like master: undo leaves it alone
       effectTemplates: [],
       cuelistPlayback: {},
       timelinePlayback: {},
+      // Where the DMX goes belongs to the venue, not to the edit being undone
+      outputDriverConfig: this.showState.outputDriverConfig,
+      universeOutputs: this.showState.universeOutputs,
       schemaVersion: 2,
     };
     this.showState = newState;
     this.patch.init(newState);
+    this.followPatchedUniverses();
     this.effectsEngine.init(newState.effectInstances ?? []);
     this.cuelistEngine.init(newState.cuelists ?? {});
     this.timelineEngine.init(newState.timelines ?? {});
@@ -903,10 +1153,14 @@ export class WsServer {
     this.showState = newState;
     this.patch.init(newState);
     this.effectsEngine.init(newState.effectInstances ?? []);
+    this.effectsEngine.setTempo(newState.tempoBpm);
     this.cuelistEngine.init(newState.cuelists ?? {});
     this.timelineEngine.init(newState.timelines ?? {});
     this.midiEngine.setMappings(newState.midiMappings ?? []);
-    this.persistence.scheduleSave(newState);
+    // OUTPUT_DRIVER in the environment beats whatever main output the file names
+    const main = config.outputDriver === 'enttec-usb' ? newState.outputDriverConfig : null;
+    await this.applyOutputs({}, () =>
+      this.outputs.configure(main, newState.universeOutputs ?? {}, this.patch.getUniverses()));
   }
 
   // ── State sync helpers ────────────────────────────────────────────────────
@@ -928,6 +1182,16 @@ export class WsServer {
     this.showState = { ...this.showState, effectInstances: this.effectsEngine.getInstances() };
   }
 
+  private tempoMsg(): TempoUpdateMsg {
+    return { type: 'tempoUpdate', bpm: this.effectsEngine.getTempo(), beat: this.effectsEngine.getBeat() };
+  }
+
+  private publishTempo(): void {
+    this.showState = { ...this.showState, tempoBpm: this.effectsEngine.getTempo() };
+    this.persistence.scheduleSave(this.showState);
+    this.broadcast(this.tempoMsg());
+  }
+
   private syncCuelists(): void {
     this.showState = { ...this.showState, cuelists: this.cuelistEngine.getCuelists() };
   }
@@ -937,6 +1201,7 @@ export class WsServer {
   }
 
   private broadcastPatchUpdate(): void {
+    this.followPatchedUniverses();
     const msg: PatchUpdateMsg = {
       type: 'patchUpdate',
       profiles: this.patch.getProfiles(),
@@ -969,6 +1234,7 @@ export class WsServer {
       masterDimmer: this.engine.getMasterDimmer(),
       effectTemplates: this.effectsEngine.getTemplates(),
       effectInstances: this.effectsEngine.getInstances(),
+      tempoBpm: this.effectsEngine.getTempo(),
       cuelists: this.cuelistEngine.getCuelists(),
       cuelistPlayback: this.cuelistEngine.getPlayback(),
       timelines: this.timelineEngine.getTimelines(),

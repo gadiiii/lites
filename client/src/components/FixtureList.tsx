@@ -5,18 +5,23 @@
  */
 import React from 'react';
 import { T } from '../theme.js';
-import { Label } from '../ui.js';
+import { fixtureLight, rgb } from '../light.js';
+import { Label, Btn } from '../ui.js';
 import { useShowStore } from '../store/useShowStore.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
+import { useViewportClass, useCoarsePointer } from '../useViewport.js';
 
 interface Props {
   ws: ReturnType<typeof useWebSocket>;
+  /** Render as a slide-over drawer (phones/tablets) with a close button */
+  drawer?: boolean;
+  onClose?: () => void;
 }
 
-export default function FixtureList({ ws: _ws }: Props) {
+export default function FixtureList({ ws: _ws, drawer = false, onClose }: Props) {
+  const coarse = useCoarsePointer();
   const fixtures = useShowStore((s) => s.fixtures);
-  const fixtureParams = useShowStore((s) => s.fixtureParams);
   const profiles = useShowStore((s) => s.profiles);
   const groups = useShowStore((s) => s.groups);
   const selectedIds = useShowStore((s) => s.selectedFixtureIds);
@@ -26,17 +31,36 @@ export default function FixtureList({ ws: _ws }: Props) {
   const selectGroup = useShowStore((s) => s.selectGroup);
   const blackout = useShowStore((s) => s.blackout);
 
+  // Stable across renders so memoised rows don't re-render on selection churn
+  // Touch has no Shift key: each tap adds or removes that fixture.
+  const handleSelect = useCallback((id: string, e: React.MouseEvent) => {
+    if (e.shiftKey || coarse) {
+      toggleSelected(id);
+    } else {
+      const sel = useShowStore.getState().selectedFixtureIds;
+      setSelected(sel.length === 1 && sel[0] === id ? null : id);
+    }
+  }, [toggleSelected, setSelected, coarse]);
+
   const sortedGroups = useMemo(() => Object.values(groups).sort((a, b) => a.name.localeCompare(b.name)), [groups]);
 
   const ids = useMemo(() => Object.keys(fixtures), [fixtures]);
+  const vp = useViewportClass();
+  const width = drawer ? 'min(320px, 86vw)' : vp === 'wide' ? T.sidebarW : 190;
+  const rowPad = coarse ? 12 : 8;
 
   return (
     <aside
       style={{
-        width: T.sidebarW,
-        minWidth: T.sidebarW,
+        width,
+        minWidth: width,
         background: T.surface,
         borderLeft: `1px solid ${T.border}`,
+        ...(drawer ? {
+          position: 'absolute', top: 0, right: 0, bottom: 0, zIndex: 30,
+          boxShadow: T.shadow.lg,
+          animation: 'lites-drawer-in 160ms ease-out',
+        } as React.CSSProperties : {}),
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
@@ -50,7 +74,17 @@ export default function FixtureList({ ws: _ws }: Props) {
           flexShrink: 0,
         }}
       >
-        <Label style={{ marginBottom: 0 }}>Fixtures</Label>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Label style={{ marginBottom: 0, flex: 1 }}>Fixtures</Label>
+          {drawer && (
+            <>
+              <Btn size="sm" onClick={() => useShowStore.getState().setSelectedFixtures(ids)}>All</Btn>
+              <Btn size="sm" onClick={() => setSelected(null)}>None</Btn>
+              <Btn size="sm" onClick={onClose} aria-label="Close fixtures">✕</Btn>
+            </>
+          )}
+        </div>
+        {coarse && <div style={{ fontFamily: T.font, fontSize: 12, color: T.dim, marginTop: 4 }}>Tap to add or remove</div>}
       </div>
 
       {/* Groups */}
@@ -62,17 +96,17 @@ export default function FixtureList({ ws: _ws }: Props) {
               key={g.id}
               onClick={() => selectGroup(selectedGroupId === g.id ? null : g.id)}
               style={{
-                padding: '5px 14px',
+                padding: `${coarse ? 11 : 5}px 14px`,
                 cursor: 'pointer',
-                borderLeft: `2px solid ${selectedGroupId === g.id ? T.accent : 'transparent'}`,
-                background: selectedGroupId === g.id ? T.surface2 : 'transparent',
+                borderLeft: `2px solid ${selectedGroupId === g.id ? T.select : 'transparent'}`,
+                background: selectedGroupId === g.id ? T.selectDim : 'transparent',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
               }}
             >
-              <span style={{ fontSize: 12, color: selectedGroupId === g.id ? T.text : T.muted }}>{g.name}</span>
-              <span style={{ fontFamily: T.mono, fontSize: 10, color: T.dim }}>{g.fixtureIds.length}</span>
+              <span style={{ fontSize: 13, color: selectedGroupId === g.id ? T.text : T.muted }}>{g.name}</span>
+              <span style={{ fontFamily: T.font, fontSize: 12, color: T.dim }}>{g.fixtureIds.length}</span>
             </div>
           ))}
         </div>
@@ -84,8 +118,8 @@ export default function FixtureList({ ws: _ws }: Props) {
           <div
             style={{
               padding: '20px 14px',
-              fontFamily: T.mono,
-              fontSize: 11,
+              fontFamily: T.font,
+              fontSize: 12,
               color: T.dim,
               textAlign: 'center',
             }}
@@ -100,15 +134,9 @@ export default function FixtureList({ ws: _ws }: Props) {
             selected={selectedIds.includes(id)}
             blackout={blackout}
             fixture={fixtures[id]}
-            params={fixtureParams[id]}
             profile={profiles[fixtures[id]?.profileId]}
-            onSelect={(e) => {
-              if (e.shiftKey) {
-                toggleSelected(id);
-              } else {
-                setSelected(selectedIds.length === 1 && selectedIds[0] === id ? null : id);
-              }
-            }}
+            onSelect={handleSelect}
+            pad={rowPad}
           />
         ))}
       </div>
@@ -123,24 +151,29 @@ interface RowProps {
   selected: boolean;
   blackout: boolean;
   fixture: import('../types.js').FixtureDef;
-  params: import('../types.js').FixtureParams | undefined;
   profile: import('../types.js').Profile | undefined;
-  onSelect: (e: React.MouseEvent) => void;
+  onSelect: (id: string, e: React.MouseEvent) => void;
+  pad: number;
 }
 
-function FixtureRow({ fixtureId, selected, blackout, fixture, params, profile, onSelect }: RowProps) {
-  const p = params ?? { dimmer: 0, red: 0, green: 0, blue: 0 };
+/**
+ * Each row subscribes to its own fixture's params, so a live update for one
+ * fixture (effects/fades stream at ~10Hz) re-renders one row, not the list.
+ */
+const FixtureRow = React.memo(function FixtureRow({ fixtureId, selected, blackout, fixture, profile, onSelect, pad }: RowProps) {
+  const params = useShowStore((s) => s.fixtureParams[fixtureId]);
+  const raw = params ?? { dimmer: 0, red: 0, green: 0, blue: 0 };
+  // Fixtures without a dimmer channel (plain RGB) are at full intensity
+  const p = { ...raw, dimmer: profile && profile.params['dimmer'] === undefined ? 255 : (raw.dimmer ?? 0) };
   const dimmerPct = Math.round((p.dimmer / 255) * 100);
   const chEnd = fixture.address + (profile?.channelCount ?? 1) - 1;
 
   // Swatch colour — black out when blackout active
-  const swatchColor = blackout
-    ? '#111'
-    : `rgb(${Math.round(p.red * p.dimmer / 255)},${Math.round(p.green * p.dimmer / 255)},${Math.round(p.blue * p.dimmer / 255)})`;
+  const swatchColor = rgb(fixtureLight(params, profile, blackout));
 
   return (
     <div
-      onClick={(e) => onSelect(e)}
+      onClick={(e) => onSelect(fixtureId, e)}
       draggable
       onDragStart={(e) => {
         e.dataTransfer.setData('lites/fixture-id', fixtureId);
@@ -150,30 +183,27 @@ function FixtureRow({ fixtureId, selected, blackout, fixture, params, profile, o
         display: 'flex',
         alignItems: 'center',
         gap: 10,
-        padding: '8px 14px',
+        padding: `${pad}px 14px`,
         cursor: 'grab',
-        borderLeft: `2px solid ${selected ? T.accent : 'transparent'}`,
-        background: selected ? T.surface2 : 'transparent',
+        borderLeft: `2px solid ${selected ? T.select : 'transparent'}`,
+        background: selected ? T.selectDim : 'transparent',
         transition: 'background 0.1s',
       }}
     >
       {/* Drag handle */}
       <span
         title="Drag to position on stage"
-        style={{ color: T.dim, fontSize: 11, flexShrink: 0, lineHeight: 1, userSelect: 'none' }}
+        style={{ color: T.dim, fontSize: 12, flexShrink: 0, lineHeight: 1, userSelect: 'none' }}
       >⠿</span>
       {/* Colour swatch */}
       <div
         style={{
-          width: 12,
-          height: 12,
-          borderRadius: 3,
+          width: 16,
+          height: 16,
+          borderRadius: '50%',
           background: swatchColor,
           border: `1px solid ${T.border2}`,
           flexShrink: 0,
-          boxShadow: !blackout && p.dimmer > 20
-            ? `0 0 6px rgb(${p.red},${p.green},${p.blue})`
-            : 'none',
         }}
       />
 
@@ -181,8 +211,8 @@ function FixtureRow({ fixtureId, selected, blackout, fixture, params, profile, o
       <span
         style={{
           fontFamily: T.font,
-          fontSize: 13,
-          color: selected ? T.text : T.muted,
+          fontSize: 14,
+          color: selected ? T.text : T.textSub,
           flex: 1,
           overflow: 'hidden',
           textOverflow: 'ellipsis',
@@ -196,8 +226,8 @@ function FixtureRow({ fixtureId, selected, blackout, fixture, params, profile, o
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
         <span
           style={{
-            fontFamily: T.mono,
-            fontSize: 10,
+            fontFamily: T.font,
+            fontSize: 12,
             color: blackout ? T.dim : (p.dimmer > 0 ? T.muted : T.dim),
           }}
         >
@@ -205,14 +235,14 @@ function FixtureRow({ fixtureId, selected, blackout, fixture, params, profile, o
         </span>
         <span
           style={{
-            fontFamily: T.mono,
-            fontSize: 9,
+            fontFamily: T.font,
+            fontSize: 12,
             color: T.dim,
           }}
         >
-          {fixture.address}–{chEnd}
+          {(fixture.universe ?? 1) > 1 && `U${fixture.universe} `}{fixture.address}–{chEnd}
         </span>
       </div>
     </div>
   );
-}
+});

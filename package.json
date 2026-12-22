@@ -18,7 +18,8 @@
     "dist": "npm run build && npm --prefix app run dist",
     "dist:mac": "npm run build && npm --prefix app run dist:mac",
     "dist:linux": "npm run build && npm --prefix app run dist:linux",
-    "dist:win": "npm run build && npm --prefix app run dist:win"
+    "dist:win": "npm run build && npm --prefix app run dist:win",
+    "test": "npm run build -w shared && npm run test -w server"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

@@ -5,6 +5,8 @@ import { useShowStore } from '../store/useShowStore.js';
 import type { Group, Profile, FixtureDef } from '../types.js';
 import OflSearchModal from './OflSearchModal.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
+import { useViewportClass } from '../useViewport.js';
+import { DMX_CHANNELS, MAX_UNIVERSES } from '@lites/shared';
 
 interface Props { ws: ReturnType<typeof useWebSocket>; }
 
@@ -12,10 +14,11 @@ interface Props { ws: ReturnType<typeof useWebSocket>; }
 function getOccupiedRanges(
   fixtures: Record<string, FixtureDef>,
   profiles: Record<string, Profile>,
+  universe: number,
   excludeId?: string
 ): Array<{ start: number; end: number; name: string }> {
   return Object.values(fixtures)
-    .filter((f) => f.id !== excludeId)
+    .filter((f) => f.id !== excludeId && (f.universe ?? 1) === universe)
     .map((f) => {
       const p = profiles[f.profileId];
       const ch = p?.channelCount ?? 1;
@@ -42,16 +45,18 @@ function FixtureForm({
   profiles: Record<string, Profile>;
   fixtures: Record<string, FixtureDef>;
   editFixture?: FixtureDef;
-  onSave: (name: string, address: number, profileId: string) => void;
+  onSave: (name: string, address: number, profileId: string, universe: number) => void;
   onCancel: () => void;
 }) {
   const [name, setName] = useState(editFixture?.name ?? '');
   const [address, setAddress] = useState(editFixture?.address ?? 1);
+  const [universe, setUniverse] = useState(editFixture?.universe ?? 1);
   const [profileId, setProfileId] = useState(editFixture?.profileId ?? Object.keys(profiles)[0] ?? '');
 
   const profile = profiles[profileId];
-  const ranges = getOccupiedRanges(fixtures, profiles, editFixture?.id);
+  const ranges = getOccupiedRanges(fixtures, profiles, universe, editFixture?.id);
   const overlap = profile ? hasOverlap(address, profile.channelCount, ranges) : false;
+  const tooHigh = profile ? address + profile.channelCount - 1 > DMX_CHANNELS : false;
 
   return (
     <div style={{ background: T.surface2, borderRadius: T.radius, padding: 16, marginBottom: 12 }}>
@@ -66,9 +71,20 @@ function FixtureForm({
           />
         </div>
         <div style={{ width: 90 }}>
+          <Label as="span">Universe</Label>
+          <Select
+            aria-label="Universe"
+            style={{ width: '100%', boxSizing: 'border-box' }}
+            value={universe}
+            onChange={(e) => setUniverse(Number(e.target.value))}
+          >
+            {Array.from({ length: MAX_UNIVERSES }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
+          </Select>
+        </div>
+        <div style={{ width: 90 }}>
           <Label as="span">DMX Address</Label>
           <Input
-            hasError={overlap}
+            hasError={overlap || tooHigh}
             style={{ width: '100%', boxSizing: 'border-box' }}
             type="number"
             min={1}
@@ -91,22 +107,27 @@ function FixtureForm({
         </div>
       </div>
       {overlap && (
-        <div style={{ color: T.danger, fontSize: 11, marginTop: 6 }}>
+        <div style={{ color: T.danger, fontSize: 12, marginTop: 6 }}>
           ⚠ Address range overlaps another fixture
         </div>
       )}
+      {tooHigh && (
+        <div style={{ color: T.danger, fontSize: 12, marginTop: 6 }}>
+          This fixture needs {profile.channelCount} channels, so its address can be {DMX_CHANNELS - profile.channelCount + 1} at most
+        </div>
+      )}
       {profile && (
-        <div style={{ color: T.dim, fontSize: 11, fontFamily: T.mono, marginTop: 6 }}>
+        <div style={{ color: T.dim, fontSize: 12, fontFamily: T.font, marginTop: 6 }}>
           Channels {address}–{address + profile.channelCount - 1}
-          {' · '}{Object.entries(profile.params).map(([k, v]) => `${k}@${address + v}`).join(', ')}
+          {': '}{Object.entries(profile.params).map(([k, v]) => `${k}@${address + v}`).join(', ')}
         </div>
       )}
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
         <Btn
           variant="primary"
-          onClick={() => { if (name && profileId && !overlap) onSave(name, address, profileId); }}
+          onClick={() => { if (name && profileId && !overlap && !tooHigh) onSave(name, address, profileId, universe); }}
         >
-          {editFixture ? 'Save Changes' : 'Add Fixture'}
+          {editFixture ? 'Save Changes' : 'Add fixture'}
         </Btn>
         <Btn variant="ghost" onClick={onCancel}>Cancel</Btn>
       </div>
@@ -114,7 +135,7 @@ function FixtureForm({
   );
 }
 
-// ── Add Profile form ──────────────────────────────────────────────────────────
+// ── Add profile form ──────────────────────────────────────────────────────────
 function ProfileForm({ onSave, onCancel }: {
   onSave: (name: string, channelCount: number, params: Record<string, number>) => void;
   onCancel: () => void;
@@ -146,7 +167,7 @@ function ProfileForm({ onSave, onCancel }: {
   return (
     <div style={{ background: T.surface2, borderRadius: T.radius, padding: 16, marginBottom: 12 }}>
       <div style={{ marginBottom: 12 }}>
-        <Label as="span">Profile Name</Label>
+        <Label as="span">Profile name</Label>
         <Input
           style={{ width: 200, boxSizing: 'border-box' }}
           value={name}
@@ -163,7 +184,7 @@ function ProfileForm({ onSave, onCancel }: {
               onChange={(e) => updateParam(i, 'key', e.target.value)}
               placeholder="param name"
             />
-            <span style={{ color: T.dim, fontSize: 12 }}>→ offset</span>
+            <span style={{ color: T.dim, fontSize: 13 }}>at offset</span>
             <Input
               style={{ width: 60 }}
               type="number"
@@ -176,12 +197,12 @@ function ProfileForm({ onSave, onCancel }: {
           </div>
         ))}
       </div>
-      <Btn variant="ghost" style={{ marginTop: 8 }} onClick={addParam}>+ Add Channel</Btn>
-      <div style={{ color: T.dim, fontSize: 11, fontFamily: T.mono, marginTop: 6 }}>
+      <Btn variant="ghost" style={{ marginTop: 8 }} onClick={addParam}>+ Add channel</Btn>
+      <div style={{ color: T.dim, fontSize: 12, fontFamily: T.font, marginTop: 6 }}>
         {channelCount} channel{channelCount !== 1 ? 's' : ''}
       </div>
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-        <Btn variant="primary" onClick={handleSave}>Add Profile</Btn>
+        <Btn variant="primary" onClick={handleSave}>Add profile</Btn>
         <Btn variant="ghost" onClick={onCancel}>Cancel</Btn>
       </div>
     </div>
@@ -190,6 +211,7 @@ function ProfileForm({ onSave, onCancel }: {
 
 // ── Main PatchPage ────────────────────────────────────────────────────────────
 export default function PatchPage({ ws }: Props) {
+  const compact = useViewportClass() !== 'wide';
   const profiles = useShowStore((s) => s.profiles);
   const fixtures = useShowStore((s) => s.fixtures);
   const fixturePositions = useShowStore((s) => s.fixturePositions);
@@ -202,20 +224,21 @@ export default function PatchPage({ ws }: Props) {
   const [rightTab, setRightTab] = useState<'fixtures' | 'groups'>('fixtures');
 
   const sortedFixtures = useMemo(
-    () => Object.values(fixtures).sort((a, b) => a.address - b.address),
+    () => Object.values(fixtures).sort((a, b) => (a.universe ?? 1) - (b.universe ?? 1) || a.address - b.address),
     [fixtures]
   );
 
-  const handleAddFixture = (name: string, address: number, profileId: string) => {
-    ws.send({ type: 'addFixture', name, address, profileId });
+  const handleAddFixture = (name: string, address: number, profileId: string, universe: number) => {
+    ws.send({ type: 'addFixture', name, address, universe, profileId });
     setShowAddFixture(false);
   };
 
-  const handleUpdateFixture = (fixtureId: string, name: string, address: number, profileId: string) => {
+  const handleUpdateFixture = (fixtureId: string, name: string, address: number, profileId: string, universe: number) => {
     const f = fixtures[fixtureId];
     const changes: Record<string, unknown> = {};
     if (name !== f.name) changes.name = name;
     if (address !== f.address) changes.address = address;
+    if (universe !== (f.universe ?? 1)) changes.universe = universe;
     if (profileId !== f.profileId) changes.profileId = profileId;
     if (Object.keys(changes).length > 0) {
       ws.send({ type: 'updateFixture', fixtureId, changes });
@@ -243,10 +266,9 @@ export default function PatchPage({ ws }: Props) {
 
   const colHead: React.CSSProperties = {
     color: T.dim,
-    fontSize: 10,
-    fontFamily: T.mono,
-    textTransform: 'uppercase',
-    letterSpacing: '0.06em',
+    fontSize: 12,
+    fontFamily: T.font,
+
     padding: '6px 12px',
     borderBottom: `1px solid ${T.border}`,
     textAlign: 'left',
@@ -265,21 +287,23 @@ export default function PatchPage({ ws }: Props) {
 
   const rightToolbar = rightTab === 'fixtures' ? (
     <Btn variant="primary" size="sm" onClick={() => { setShowAddFixture(!showAddFixture); setEditFixtureId(null); }}>
-      + Add Fixture
+      + Add fixture
     </Btn>
   ) : (
     <Btn variant="primary" size="sm" onClick={() => ws.send({ type: 'addGroup', name: 'New Group', fixtureIds: [] })}>
-      + Add Group
+      + Add group
     </Btn>
   );
 
   return (
-    <div style={{ display: 'flex', height: '100%', overflow: 'hidden' }}>
-      {/* ── Left: Profiles ── */}
+    <div style={{ display: 'flex', flexDirection: compact ? 'column-reverse' : 'row', height: '100%', overflow: 'hidden' }}>
+      {/* ── Left: Profiles (below the patch on compact screens) ── */}
       <div style={{
-        width: 320,
+        width: compact ? '100%' : 320,
+        maxHeight: compact ? '38%' : undefined,
         flexShrink: 0,
-        borderRight: `1px solid ${T.border}`,
+        borderRight: compact ? 'none' : `1px solid ${T.border}`,
+        borderTop: compact ? `1px solid ${T.border}` : 'none',
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
@@ -291,7 +315,7 @@ export default function PatchPage({ ws }: Props) {
           alignItems: 'center',
           justifyContent: 'space-between',
         }}>
-          <span style={{ fontFamily: T.mono, fontSize: 11, color: T.muted, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+          <span style={{ fontFamily: T.font, fontSize: 12, color: T.muted, }}>
             Profiles
           </span>
           <div style={{ display: 'flex', gap: 6 }}>
@@ -323,9 +347,9 @@ export default function PatchPage({ ws }: Props) {
                 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                     <div>
-                      <div style={{ fontWeight: 500, fontSize: 13, color: T.text }}>{p.name}</div>
-                      <div style={{ fontFamily: T.mono, fontSize: 10, color: T.dim, marginTop: 2 }}>
-                        {p.channelCount}ch · {Object.entries(p.params).map(([k, v]) => `${k}:${v}`).join(' · ')}
+                      <div style={{ fontWeight: 500, fontSize: 14, color: T.text }}>{p.name}</div>
+                      <div style={{ fontFamily: T.font, fontSize: 12, color: T.dim, marginTop: 2 }}>
+                        {p.channelCount} channels: {Object.entries(p.params).map(([k, v]) => `${k}:${v}`).join(', ')}
                       </div>
                     </div>
                     <Btn
@@ -369,7 +393,7 @@ export default function PatchPage({ ws }: Props) {
           )}
 
           {sortedFixtures.length === 0 && !showAddFixture ? (
-            <EmptyState message='No fixtures patched.' detail='Click "+ Add Fixture" to get started.' />
+            <EmptyState message='No fixtures patched.' detail='Click "+ Add fixture" to get started.' />
           ) : (
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
@@ -378,7 +402,7 @@ export default function PatchPage({ ws }: Props) {
                   <th style={colHead}>Name</th>
                   <th style={colHead}>Profile</th>
                   <th style={colHead}>Channels</th>
-                  <th style={colHead}>Stage Pos</th>
+                  {!compact && <th style={colHead}>Position</th>}
                   <th style={{ ...colHead, textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
@@ -391,12 +415,12 @@ export default function PatchPage({ ws }: Props) {
                   if (editFixtureId === f.id) {
                     return (
                       <tr key={f.id}>
-                        <td colSpan={6} style={{ ...cell, padding: 0 }}>
+                        <td colSpan={compact ? 5 : 6} style={{ ...cell, padding: 0 }}>
                           <FixtureForm
                             profiles={profiles}
                             fixtures={fixtures}
                             editFixture={f}
-                            onSave={(name, address, profileId) => handleUpdateFixture(f.id, name, address, profileId)}
+                            onSave={(name, address, profileId, universe) => handleUpdateFixture(f.id, name, address, profileId, universe)}
                             onCancel={() => setEditFixtureId(null)}
                           />
                         </td>
@@ -406,19 +430,21 @@ export default function PatchPage({ ws }: Props) {
 
                   return (
                     <tr key={f.id} style={{ background: T.bg }}>
-                      <td style={{ ...cell, fontFamily: T.mono, color: T.accent, fontSize: 12 }}>
-                        {f.address}
+                      <td style={{ ...cell, fontFamily: T.font, color: T.text, fontSize: 13 }}>
+                        {(f.universe ?? 1) > 1 && <span style={{ color: T.muted }}>U{f.universe} </span>}{f.address}
                       </td>
                       <td style={{ ...cell, fontWeight: 500 }}>{f.name}</td>
-                      <td style={{ ...cell, color: T.muted, fontSize: 12 }}>
+                      <td style={{ ...cell, color: T.muted, fontSize: 13 }}>
                         {profile?.name ?? <span style={{ color: T.danger }}>Missing!</span>}
                       </td>
-                      <td style={{ ...cell, fontFamily: T.mono, color: T.dim, fontSize: 11 }}>
+                      <td style={{ ...cell, fontFamily: T.font, color: T.dim, fontSize: 12 }}>
                         {f.address}–{chEnd} ({profile?.channelCount ?? '?'}ch)
                       </td>
-                      <td style={{ ...cell, fontFamily: T.mono, color: T.dim, fontSize: 11 }}>
-                        {pos ? `${Math.round(pos.x)}, ${Math.round(pos.y)}` : '–'}
-                      </td>
+                      {!compact && (
+                        <td style={{ ...cell, fontFamily: T.font, color: T.dim, fontSize: 12 }}>
+                          {pos ? `${Math.round(pos.x)}, ${Math.round(pos.y)}` : '–'}
+                        </td>
+                      )}
                       <td style={{ ...cell, textAlign: 'right' }}>
                         <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                           <Btn size="sm" variant="ghost" onClick={() => { setEditFixtureId(f.id); setShowAddFixture(false); }}>Edit</Btn>
@@ -455,12 +481,12 @@ function GroupsPanel({ groups, fixtures, ws }: {
   const [editGroupId, setEditGroupId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const sortedGroups = Object.values(groups).sort((a, b) => a.name.localeCompare(b.name));
-  const fixtureList = Object.values(fixtures).sort((a, b) => a.address - b.address);
+  const fixtureList = Object.values(fixtures).sort((a, b) => (a.universe ?? 1) - (b.universe ?? 1) || a.address - b.address);
 
   return (
     <div style={{ flex: 1, overflowY: 'auto', padding: 12 }}>
       {sortedGroups.length === 0 ? (
-        <EmptyState message='No groups defined.' detail='Click "+ Add Group" to create one.' />
+        <EmptyState message='No groups defined.' detail='Click "+ Add group" to create one.' />
       ) : (
         sortedGroups.map((g) => (
           <div key={g.id} style={{
@@ -511,8 +537,8 @@ function GroupsPanel({ groups, fixtures, ws }: {
             ) : (
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <div>
-                  <div style={{ fontWeight: 500, fontSize: 13, color: T.text }}>{g.name}</div>
-                  <div style={{ fontSize: 11, color: T.muted, marginTop: 2 }}>
+                  <div style={{ fontWeight: 500, fontSize: 14, color: T.text }}>{g.name}</div>
+                  <div style={{ fontSize: 12, color: T.muted, marginTop: 2 }}>
                     {g.fixtureIds.length === 0
                       ? 'No fixtures'
                       : g.fixtureIds.map((id) => fixtures[id]?.name ?? id).join(', ')}

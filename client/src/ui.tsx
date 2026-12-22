@@ -25,26 +25,24 @@ export function Btn({ variant = 'ghost', size = 'md', style, ...rest }: BtnProps
     justifyContent: 'center',
     gap: 6,
     border: `1px solid ${
-      variant === 'primary' ? T.accent
-      : variant === 'active'  ? T.accent
-      : variant === 'danger'  ? T.danger
+      variant === 'primary' ? T.action
+      : variant === 'active'  ? T.select
       : T.border2
     }`,
     borderRadius: T.radiusSm,
     background:
-      variant === 'primary' ? T.accent
-      : variant === 'active'  ? T.accentDim
+      variant === 'primary' ? T.action
+      : variant === 'active'  ? T.selectDim
       : 'transparent',
     color:
-      variant === 'primary' ? '#000'
-      : variant === 'active'  ? T.accent
+      variant === 'primary' ? T.onLight
+      : variant === 'active'  ? T.text
       : variant === 'danger'  ? T.danger
-      : T.muted,
-    fontFamily: T.mono,
-    fontSize: size === 'sm' ? 10 : 11,
+      : T.textSub,
+    fontFamily: T.font,
+    fontSize: size === 'sm' ? 12 : 13,
     fontWeight: 600,
-    letterSpacing: '0.06em',
-    textTransform: 'uppercase',
+
     padding: size === 'sm' ? '3px 8px' : '5px 12px',
     cursor: 'pointer',
     flexShrink: 0,
@@ -71,7 +69,7 @@ export function Input({ hasError, style, ...rest }: InputProps) {
         borderRadius: T.radiusSm,
         color: T.text,
         fontFamily: T.font,
-        fontSize: 12,
+        fontSize: 13,
         padding: '5px 9px',
         outline: 'none',
         ...style,
@@ -94,7 +92,7 @@ export function Select({ style, children, ...rest }: SelectProps) {
         borderRadius: T.radiusSm,
         color: T.text,
         fontFamily: T.font,
-        fontSize: 12,
+        fontSize: 13,
         padding: '5px 8px',
         outline: 'none',
         cursor: 'pointer',
@@ -108,7 +106,7 @@ export function Select({ style, children, ...rest }: SelectProps) {
 }
 
 // ── Label ─────────────────────────────────────────────────────────────────────
-// Micro-caps uppercase label, typically rendered above a field.
+// Small label, typically rendered above a field.
 
 interface LabelProps extends React.HTMLAttributes<HTMLElement> {
   as?: 'label' | 'span' | 'div';
@@ -120,11 +118,10 @@ export function Label({ as: Tag = 'span', style, ...rest }: LabelProps) {
     <Tag
       style={{
         display: 'block',
-        fontFamily: T.mono,
-        fontSize: 9,
+        fontFamily: T.font,
+        fontSize: 12,
         fontWeight: 600,
-        letterSpacing: '0.14em',
-        textTransform: 'uppercase',
+
         color: T.dim,
         marginBottom: 4,
         ...style,
@@ -145,7 +142,7 @@ interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
 export function Badge({ variant = 'default', style, ...rest }: BadgeProps) {
   const colors: Record<BadgeVariant, { bg: string; border: string; color: string }> = {
     default: { bg: T.surface2,       border: T.border,         color: T.muted   },
-    accent:  { bg: `${T.accent}22`,  border: `${T.accent}55`,  color: T.accent  },
+    accent:  { bg: T.selectDim,      border: T.select,         color: T.text    },
     danger:  { bg: `${T.danger}22`,  border: `${T.danger}55`,  color: T.danger  },
     success: { bg: `${T.success}22`, border: `${T.success}55`, color: T.success },
   };
@@ -153,16 +150,15 @@ export function Badge({ variant = 'default', style, ...rest }: BadgeProps) {
   return (
     <span
       style={{
-        fontFamily: T.mono,
-        fontSize: 9,
+        fontFamily: T.font,
+        fontSize: 12,
         fontWeight: 600,
         padding: '2px 7px',
         borderRadius: T.radiusSm,
         background: c.bg,
         border: `1px solid ${c.border}`,
         color: c.color,
-        letterSpacing: '0.06em',
-        textTransform: 'uppercase',
+
         flexShrink: 0,
         ...style,
       }}
@@ -217,11 +213,10 @@ export function Section({ title, toolbar, children, style, headerStyle }: Sectio
       >
         <span
           style={{
-            fontFamily: T.mono,
-            fontSize: 9,
+            fontFamily: T.font,
+            fontSize: 12,
             fontWeight: 600,
-            letterSpacing: '0.18em',
-            textTransform: 'uppercase',
+
             color: T.dim,
           }}
         >
@@ -262,7 +257,7 @@ export function SubTabBar<Id extends string>({
         background: T.surface,
         borderBottom: `1px solid ${T.border}`,
         flexShrink: 0,
-        paddingLeft: 6,
+        paddingLeft: 8,
         ...style,
       }}
     >
@@ -275,15 +270,14 @@ export function SubTabBar<Id extends string>({
             style={{
               background: 'none',
               border: 'none',
-              borderBottom: isActive ? `2px solid ${T.accent}` : '2px solid transparent',
-              color: isActive ? T.textSub : T.dim,
-              fontFamily: T.mono,
-              fontSize: 10,
+              borderBottom: isActive ? `2px solid ${T.text}` : '2px solid transparent',
+              color: isActive ? T.text : T.muted,
+              fontFamily: T.font,
+              fontSize: 12,
               fontWeight: isActive ? 600 : 400,
-              letterSpacing: '0.10em',
-              textTransform: 'uppercase',
+
               cursor: 'pointer',
-              padding: '0 12px',
+              padding: '0 16px',
               height: '100%',
               transition: 'color 0.12s, border-color 0.12s',
             }}
@@ -323,14 +317,14 @@ export function EmptyState({ message, detail, style }: EmptyStateProps) {
         ...style,
       }}
     >
-      <span style={{ fontFamily: T.mono, fontSize: 12, color: T.dim }}>{message}</span>
+      <span style={{ fontFamily: T.font, fontSize: 13, color: T.dim }}>{message}</span>
       {detail && (
         <span
           style={{
-            fontFamily: T.mono,
-            fontSize: 10,
+            fontFamily: T.font,
+            fontSize: 12,
             color: T.dim,
-            opacity: 0.6,
+            lineHeight: 1.5,
             textAlign: 'center',
             maxWidth: 240,
           }}

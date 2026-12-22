@@ -1,3 +1,4 @@
+import fs from 'fs';
 import path from 'path';
 import type { OutputDriverType } from '@lites/shared';
 
@@ -7,6 +8,8 @@ export interface Config {
   wsPort: number;
   showFilePath: string;
   adminPassword: string | null;
+  /** Long-lived key for external controllers (Companion, HTTP API). Optional. */
+  apiKey: string | null;
   outputDriver: OutputDriverType;
   artnetIp: string;
   artnetUniverse: number;
@@ -27,7 +30,6 @@ function getEnvInt(key: string, fallback: number): number {
 
 // Load a .env file manually (no dotenv dependency needed for simple cases)
 function loadDotEnv(): void {
-  const fs = require('fs') as typeof import('fs');
   const envPath = path.resolve(process.cwd(), '.env');
   try {
     const content = fs.readFileSync(envPath, 'utf8');
@@ -63,6 +65,7 @@ export const config: Config = {
     ? path.resolve(process.cwd(), process.env['SHOW_FILE'])
     : path.resolve(__dirname, '../../data/show.json'),
   adminPassword:  process.env['ADMIN_PASSWORD'] || null,
+  apiKey:         process.env['API_KEY'] || null,
   outputDriver:   (validDrivers.includes(rawDriver as OutputDriverType) ? rawDriver : 'enttec-usb') as OutputDriverType,
   artnetIp:       getEnv('ARTNET_IP', '255.255.255.255'),
   artnetUniverse: getEnvInt('ARTNET_UNIVERSE', 0),

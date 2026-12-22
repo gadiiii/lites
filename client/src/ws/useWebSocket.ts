@@ -7,11 +7,12 @@
  * - Reconnects automatically on disconnect (exponential backoff, max 10s)
  * - Dispatches incoming messages to the Zustand store
  * - Exposes `send(msg)` for fire-and-forget outgoing messages
- * - Exposes `throttledSend(msg)` — coalesces to one send per rAF tick
+ * - Exposes `setParams(fixtureId, partial)` — merges fixture edits and sends
+ *   them as one `setFixtures` message per animation frame
  */
 
-import { useEffect, useRef, useCallback } from 'react';
-import type { ClientMessage, ServerMessage } from '../types.js';
+import { useEffect, useRef, useCallback, useMemo } from 'react';
+import type { ClientMessage, FixtureParams, ServerMessage } from '../types.js';
 import { useShowStore } from '../store/useShowStore.js';
 import type { SimplePageConfig } from '../types.js';
 
@@ -53,7 +54,9 @@ export function useWebSocket() {
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const disposed = useRef(false);
   const rafPending = useRef(false);
-  const pendingMsg = useRef<ClientMessage | null>(null);
+  /** Fixture edits waiting for the next frame, merged per fixture + param. */
+  const pendingParams = useRef<Record<string, Partial<FixtureParams>>>({});
+  const hasPendingParams = useRef(false);
 
   const {
     hydrate,
@@ -61,6 +64,7 @@ export function useWebSocket() {
     applyPatchUpdate,
     applyPresetsUpdate,
     applyEffectsUpdate,
+    applyTempoUpdate,
     applyCuelistsUpdate,
     applySimplePageUpdate,
     applyGroupsUpdate,
@@ -100,6 +104,9 @@ export function useWebSocket() {
       case 'effectsUpdate':
         applyEffectsUpdate(msg.effectInstances);
         break;
+      case 'tempoUpdate':
+        applyTempoUpdate(msg.bpm, msg.beat);
+        break;
       case 'cuelistsUpdate':
         applyCuelistsUpdate(msg.cuelists, msg.cuelistPlayback);
         break;
@@ -122,7 +129,7 @@ export function useWebSocket() {
         applyOscConfigUpdate(msg.config);
         break;
       case 'outputDriverUpdate':
-        applyOutputDriverUpdate(msg.config, msg.driverStatus as 'connected' | 'error' | 'disconnected');
+        applyOutputDriverUpdate(msg.config, msg.universeOutputs, msg.driverStatus as 'connected' | 'error' | 'disconnected');
         break;
       case 'timelinesUpdate':
         applyTimelinesUpdate(msg.timelines, msg.playback);
@@ -149,6 +156,7 @@ export function useWebSocket() {
     applyPatchUpdate,
     applyPresetsUpdate,
     applyEffectsUpdate,
+    applyTempoUpdate,
     applyCuelistsUpdate,
     applySimplePageUpdate,
     applyGroupsUpdate,
@@ -207,30 +215,46 @@ export function useWebSocket() {
     };
   }, [connect]);
 
-  /** Send immediately, if connected */
-  const send = useCallback((msg: ClientMessage) => {
+  const rawSend = useCallback((msg: ClientMessage) => {
     if (ws.current?.readyState === WebSocket.OPEN) {
       ws.current.send(JSON.stringify(msg));
     }
   }, []);
 
+  const flushParams = useCallback(() => {
+    rafPending.current = false;
+    if (!hasPendingParams.current) return;
+    const fixtures = pendingParams.current;
+    pendingParams.current = {};
+    hasPendingParams.current = false;
+    rawSend({ type: 'setFixtures', fixtures });
+  }, [rawSend]);
+
   /**
-   * Throttled send — coalesces rapid calls to one per animation frame.
-   * The last message wins (ideal for drag events: color wheel, slider).
+   * Send immediately, if connected. Pending fixture edits go first so the
+   * server sees actions in the order the user made them (e.g. drag, then
+   * record cue).
    */
-  const throttledSend = useCallback((msg: ClientMessage) => {
-    pendingMsg.current = msg;
+  const send = useCallback((msg: ClientMessage) => {
+    flushParams();
+    rawSend(msg);
+  }, [flushParams, rawSend]);
+
+  /**
+   * Queue a fixture param edit. Everything queued within one animation frame
+   * (any number of fixtures and params; last value per param wins) goes out as
+   * a single `setFixtures` message — dragging a fader with 20 fixtures
+   * selected is one message per frame instead of 20 per pointer event.
+   */
+  const setParams = useCallback((fixtureId: string, partial: Partial<FixtureParams>) => {
+    pendingParams.current[fixtureId] = { ...pendingParams.current[fixtureId], ...partial };
+    hasPendingParams.current = true;
     if (!rafPending.current) {
       rafPending.current = true;
-      requestAnimationFrame(() => {
-        rafPending.current = false;
-        if (pendingMsg.current) {
-          send(pendingMsg.current);
-          pendingMsg.current = null;
-        }
-      });
+      requestAnimationFrame(flushParams);
     }
-  }, [send]);
+  }, [flushParams]);
 
-  return { send, throttledSend };
+  // Stable identity: components take `ws` as a prop and list it in deps
+  return useMemo(() => ({ send, setParams }), [send, setParams]);
 }

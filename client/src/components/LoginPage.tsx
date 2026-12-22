@@ -75,11 +75,11 @@ export default function LoginPage({ onLogin }: Props) {
       >
         {/* Logo / title */}
         <div style={{ textAlign: 'center', marginBottom: 8 }}>
-          <div style={{ fontSize: 28, fontWeight: 700, color: T.accent, letterSpacing: '-0.03em' }}>
+          <div style={{ fontSize: 28, fontWeight: 700, color: T.text, letterSpacing: '-0.03em' }}>
             lites
           </div>
-          <div style={{ fontSize: 12, color: T.dim, marginTop: 4 }}>
-            DMX Controller — Admin Access
+          <div style={{ fontSize: 13, color: T.dim, marginTop: 4 }}>
+            Sign in to run the lights
           </div>
         </div>
 
@@ -98,7 +98,7 @@ export default function LoginPage({ onLogin }: Props) {
 
         {/* Error */}
         {error && (
-          <div style={{ fontSize: 12, color: T.danger, textAlign: 'center' }}>{error}</div>
+          <div style={{ fontSize: 13, color: T.danger, textAlign: 'center' }}>{error}</div>
         )}
 
         {/* Submit */}
@@ -106,7 +106,7 @@ export default function LoginPage({ onLogin }: Props) {
           type="submit"
           variant="primary"
           disabled={loading}
-          style={{ width: '100%', padding: '10px', fontSize: 13, opacity: loading ? 0.6 : 1, marginTop: 4 }}
+          style={{ width: '100%', padding: '10px', fontSize: 14, opacity: loading ? 0.6 : 1, marginTop: 4 }}
         >
           {loading ? 'Signing in…' : 'Sign In'}
         </Btn>

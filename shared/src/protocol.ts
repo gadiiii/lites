@@ -16,6 +16,8 @@ export interface FixtureDef {
   name: string;
   /** DMX start address, 1-indexed (1–512) */
   address: number;
+  /** DMX universe, 1-indexed (1–MAX_UNIVERSES). Missing = 1, as in older shows. */
+  universe?: number;
   profileId: string;
 }
 
@@ -62,31 +64,67 @@ export interface Preset {
 
 export type Waveform = 'sine' | 'square' | 'triangle' | 'sawtooth' | 'random';
 
-export interface EffectTemplate {
-  id: string;
-  name: string;
-  category: 'dimmer' | 'color' | 'rgb';
-  waveform: Waveform;
-  /** Which fixture param this waveform modulates: 'dimmer' | 'red' | 'green' | 'blue' */
-  param: string;
-  rateBpm: number;    // 6–600
-  min: number;        // 0–255
-  max: number;        // 0–255
-  /** Phase offset per fixture in degrees (0 = all in-phase, 120 = three-way spread) */
-  phaseSpread: number;
+/**
+ * What an effect drives:
+ *   param — one channel, between min and max
+ *   hue   — red/green/blue together, sweeping between two hues
+ *   move  — pan and tilt, drawing a shape around the fixture's current aim
+ */
+export type EffectKind = 'param' | 'hue' | 'move';
+
+/** Order in which the phase offset is dealt out to fixtures. */
+export const SPREAD_MODES = ['order', 'left-right', 'right-left', 'center-out', 'random'] as const;
+export type SpreadMode = typeof SPREAD_MODES[number];
+
+export const MOVE_SHAPES = ['circle', 'figure8', 'pan', 'tilt', 'random'] as const;
+export type MoveShape = typeof MOVE_SHAPES[number];
+
+export const TEMPO_MIN = 30;
+export const TEMPO_MAX = 300;
+
+/** Settings an instance can override; undefined = use the template's value. */
+export interface EffectOptions {
+  rateBpm?: number;       // cycles per minute, 1–1200 (ignored while tempoSync is on)
+  min?: number;           // param effects, 0–255
+  max?: number;           // param effects, 0–255
+  /** Phase offset between neighbouring fixtures, in degrees */
+  phaseSpread?: number;
+  spreadMode?: SpreadMode;
+  /** Follow the show tempo instead of rateBpm */
+  tempoSync?: boolean;
+  /** Cycles per beat while following the tempo (0.25 = one cycle every 4 beats) */
+  tempoMultiplier?: number;
+  /** Hue effects: degrees 0–360. Takes the short way round unless 360 apart. */
+  hueFrom?: number;
+  hueTo?: number;
+  saturation?: number;    // hue effects, 0–100
+  size?: number;          // move effects, 0–100 % of full travel
 }
 
-export interface EffectInstance {
+export interface EffectTemplate extends EffectOptions {
+  id: string;
+  name: string;
+  category: 'dimmer' | 'color' | 'rgb' | 'movement';
+  /** Default 'param' */
+  kind?: EffectKind;
+  shape?: MoveShape;
+  waveform: Waveform;
+  /** Param effects: the channel. Hue/move effects: a display label. */
+  param: string;
+  rateBpm: number;
+  min: number;
+  max: number;
+  phaseSpread: number;
+  /** Superseded: still runs in saved shows, hidden from the library */
+  legacy?: boolean;
+}
+
+export interface EffectInstance extends EffectOptions {
   id: string;
   templateId: string;
   fixtureIds: string[];
   active: boolean;
-  startTime: number; // epoch ms, for phase continuity
-  // Per-instance overrides (undefined = use template value)
-  rateBpm?: number;
-  min?: number;
-  max?: number;
-  phaseSpread?: number;
+  startTime: number; // epoch ms
 }
 
 // ── Cuelists ──────────────────────────────────────────────────────────────────
@@ -158,6 +196,85 @@ export interface OutputDriverConfig {
   sacnUniverse?: number;
 }
 
+export const DMX_CHANNELS = 512;
+export const MAX_UNIVERSES = 16;
+
+/** Universes with their own output, keyed by universe number. The rest follow the main output. */
+export type UniverseOutputs = Record<string, OutputDriverConfig>;
+
+export interface UniverseRoute {
+  universe: number;
+  /** Where it goes, or null when it isn't sent anywhere (see problem). */
+  config: OutputDriverConfig | null;
+  /** True when this universe has its own output instead of following the main one. */
+  custom: boolean;
+  problem?: string;
+}
+
+/** The universes that have fixtures, in order. Universe 1 is always included. */
+export function usedUniverses(fixtures: Record<string, FixtureDef>): number[] {
+  const used = new Set([1]);
+  for (const f of Object.values(fixtures)) {
+    const u = f.universe ?? 1;
+    if (Number.isInteger(u) && u >= 1 && u <= MAX_UNIVERSES) used.add(u);
+  }
+  return [...used].sort((a, b) => a - b);
+}
+
+function followMain(main: OutputDriverConfig, universe: number): OutputDriverConfig | string {
+  switch (main.driver) {
+    case 'artnet': {
+      const n = (main.artnetUniverse ?? 0) + universe - 1;
+      return n > 32767 ? 'Art-Net universe numbers stop at 32767' : { ...main, artnetUniverse: n };
+    }
+    case 'sacn': {
+      const n = (main.sacnUniverse ?? 1) + universe - 1;
+      return n > 63999 ? 'sACN universe numbers stop at 63999' : { ...main, sacnUniverse: n };
+    }
+    case 'enttec-usb':
+      return universe === 1 ? main : 'The USB Pro only carries universe 1. Choose an output for this one.';
+    default:
+      return main;
+  }
+}
+
+function destination(c: OutputDriverConfig): string | null {
+  switch (c.driver) {
+    case 'artnet': return `artnet ${c.artnetIp ?? ''} ${c.artnetUniverse ?? 0}`;
+    case 'sacn': return `sacn ${c.sacnUniverse ?? 1}`;
+    case 'enttec-usb': return `usb ${c.serialPort ?? ''}`;
+    default: return null;
+  }
+}
+
+/**
+ * Decide where each universe is sent. Network outputs number universes in
+ * order from the main output's start number; two universes never share a
+ * destination, because the fixtures there would flicker between them.
+ */
+export function resolveUniverseRoutes(
+  main: OutputDriverConfig,
+  overrides: UniverseOutputs,
+  universes: number[],
+): UniverseRoute[] {
+  const taken = new Map<string, number>();
+  return universes.map((universe) => {
+    const own = overrides[universe];
+    const custom = !!own;
+    const target = own ?? followMain(main, universe);
+    if (typeof target === 'string') return { universe, config: null, custom, problem: target };
+    const dest = destination(target);
+    if (dest) {
+      const other = taken.get(dest);
+      if (other !== undefined) {
+        return { universe, config: null, custom, problem: `Universe ${other} already goes to this output` };
+      }
+      taken.set(dest, universe);
+    }
+    return { universe, config: target, custom };
+  });
+}
+
 // ── MIDI ──────────────────────────────────────────────────────────────────────
 
 export type MidiTargetType = 'fixtureParam' | 'preset' | 'blackout' | 'cueGo' | 'masterDimmer';
@@ -227,6 +344,8 @@ export interface ShowState {
   effectTemplates: EffectTemplate[];
   /** User-created effect instances (persisted) */
   effectInstances: EffectInstance[];
+  /** Show tempo followed by tempo-synced effects (persisted) */
+  tempoBpm: number;
   cuelists: Record<string, Cuelist>;
   /** Ephemeral playback state — not persisted, server-only runtime */
   cuelistPlayback: Record<string, CuelistPlayback>;
@@ -240,6 +359,7 @@ export interface ShowState {
   timelinePlayback: Record<string, TimelinePlayback>;
   /** Output driver config (persisted) */
   outputDriverConfig: OutputDriverConfig;
+  universeOutputs?: UniverseOutputs;
   /** OSC input config (persisted) */
   oscConfig: OscConfig;
   /** Stage-plot background image (persisted) */
@@ -259,6 +379,15 @@ export interface SetFixtureMsg {
   params: Partial<FixtureParams>;
 }
 
+/**
+ * Batched param update for several fixtures at once — what the UI sends while
+ * dragging a control with a multi-selection. One message, one broadcast.
+ */
+export interface SetFixturesMsg {
+  type: 'setFixtures';
+  fixtures: Record<string, Partial<FixtureParams>>;
+}
+
 export interface MoveFixtureMsg {
   type: 'moveFixture';
   fixtureId: string;
@@ -269,6 +398,24 @@ export interface MoveFixtureMsg {
 export interface SetBlackoutMsg {
   type: 'setBlackout';
   active: boolean;
+}
+
+/** Flip blackout server-side — safe when several controllers race (Companion, MIDI, UI). */
+export interface ToggleBlackoutMsg {
+  type: 'toggleBlackout';
+}
+
+/** Nudge the grand master by `delta` (−255…255), clamped. For rotary encoders. */
+export interface AdjustMasterDimmerMsg {
+  type: 'adjustMasterDimmer';
+  delta: number;
+}
+
+/** Set params on every fixture in a group. */
+export interface SetGroupMsg {
+  type: 'setGroup';
+  groupId: string;
+  params: Partial<FixtureParams>;
 }
 
 export interface SetMasterDimmerMsg {
@@ -282,13 +429,14 @@ export interface AddFixtureMsg {
   type: 'addFixture';
   name: string;
   address: number;
+  universe?: number;
   profileId: string;
 }
 
 export interface UpdateFixtureMsg {
   type: 'updateFixture';
   fixtureId: string;
-  changes: { name?: string; address?: number; profileId?: string };
+  changes: { name?: string; address?: number; universe?: number; profileId?: string };
 }
 
 export interface DeleteFixtureMsg {
@@ -381,27 +529,31 @@ export interface UpdatePresetMsg {
 }
 
 // Effects
-export interface AddEffectMsg {
+export interface AddEffectMsg extends EffectOptions {
   type: 'addEffect';
   templateId: string;
   fixtureIds: string[];
-  rateBpm?: number;
-  min?: number;
-  max?: number;
-  phaseSpread?: number;
 }
 
 export interface UpdateEffectMsg {
   type: 'updateEffect';
   instanceId: string;
-  changes: {
-    fixtureIds?: string[];
-    active?: boolean;
-    rateBpm?: number;
-    min?: number;
-    max?: number;
-    phaseSpread?: number;
-  };
+  changes: EffectOptions & { fixtureIds?: string[]; active?: boolean };
+}
+
+/** One tap on the beat. Two or more taps in a row set the show tempo. */
+export interface TapTempoMsg {
+  type: 'tapTempo';
+}
+
+export interface SetTempoMsg {
+  type: 'setTempo';
+  bpm: number;
+}
+
+export interface AdjustTempoMsg {
+  type: 'adjustTempo';
+  delta: number;
 }
 
 export interface RemoveEffectMsg {
@@ -498,6 +650,13 @@ export interface UpdateSimplePageMsg {
 export interface SetOutputDriverMsg {
   type: 'setOutputDriver';
   config: OutputDriverConfig;
+}
+
+/** Give one universe its own output; null makes it follow the main output again. */
+export interface SetUniverseOutputMsg {
+  type: 'setUniverseOutput';
+  universe: number;
+  config: OutputDriverConfig | null;
 }
 
 export interface GetOutputDriverMsg {
@@ -628,8 +787,12 @@ export interface SetStageBackgroundMsg {
 export type ClientMessage =
   | GetStateMsg
   | SetFixtureMsg
+  | SetFixturesMsg
   | MoveFixtureMsg
   | SetBlackoutMsg
+  | ToggleBlackoutMsg
+  | AdjustMasterDimmerMsg
+  | SetGroupMsg
   | SetMasterDimmerMsg
   | AddFixtureMsg
   | UpdateFixtureMsg
@@ -650,6 +813,9 @@ export type ClientMessage =
   | UpdateEffectMsg
   | RemoveEffectMsg
   | ToggleEffectMsg
+  | TapTempoMsg
+  | SetTempoMsg
+  | AdjustTempoMsg
   | AddCuelistMsg
   | DeleteCuelistMsg
   | RecordCueMsg
@@ -662,6 +828,7 @@ export type ClientMessage =
   | FlashMsg
   | UpdateSimplePageMsg
   | SetOutputDriverMsg
+  | SetUniverseOutputMsg
   | GetOutputDriverMsg
   | ListMidiPortsMsg
   | SetMidiPortMsg
@@ -725,6 +892,14 @@ export interface EffectsUpdateMsg {
   effectInstances: EffectInstance[];
 }
 
+/** Sent on connect and whenever the tempo changes or is tapped. */
+export interface TempoUpdateMsg {
+  type: 'tempoUpdate';
+  bpm: number;
+  /** Beat clock at send time; the fraction says how far into the beat we are */
+  beat: number;
+}
+
 export interface CuelistsUpdateMsg {
   type: 'cuelistsUpdate';
   cuelists: Record<string, Cuelist>;
@@ -745,6 +920,7 @@ export interface GroupsUpdateMsg {
 export interface OutputDriverUpdateMsg {
   type: 'outputDriverUpdate';
   config: OutputDriverConfig;
+  universeOutputs: UniverseOutputs;
   driverStatus: 'connected' | 'disconnected' | 'error';
 }
 
@@ -800,6 +976,7 @@ export type ServerMessage =
   | PatchUpdateMsg
   | PresetsUpdateMsg
   | EffectsUpdateMsg
+  | TempoUpdateMsg
   | CuelistsUpdateMsg
   | SimplePageUpdateMsg
   | GroupsUpdateMsg
@@ -812,3 +989,40 @@ export type ServerMessage =
   | ShowExportMsg
   | UndoUpdateMsg
   | StageBackgroundUpdateMsg;
+
+// ── Control API (HTTP) ────────────────────────────────────────────────────────
+
+/** Message types accepted by POST /api/control — show operation, not show editing. */
+export const CONTROL_MESSAGE_TYPES = [
+  'setFixture', 'setFixtures', 'setGroup',
+  'setBlackout', 'toggleBlackout', 'setMasterDimmer', 'adjustMasterDimmer',
+  'recallPreset', 'applyScene', 'flash', 'toggleEffect',
+  'tapTempo', 'setTempo', 'adjustTempo',
+  'cuelistGo', 'cuelistBack', 'cuelistStop', 'jumpToCue',
+  'timelineGo', 'timelineStop', 'timelineJump',
+] as const;
+
+export interface ControlCueRef {
+  id: string;
+  number: number;
+  label: string;
+}
+
+/** Response of GET /api/status: a compact summary for external controllers. */
+export interface ControlStatus {
+  blackout: boolean;
+  /** 0–255 */
+  masterDimmer: number;
+  tempoBpm: number;
+  cuelists: Array<{
+    id: string;
+    name: string;
+    activeCue: ControlCueRef | null;
+    nextCue: ControlCueRef | null;
+    fading: boolean;
+  }>;
+  presets: Array<{ id: string; name: string }>;
+  groups: Array<{ id: string; name: string; fixtureIds: string[] }>;
+  effects: Array<{ id: string; name: string; active: boolean; fixtureIds: string[] }>;
+  timelines: Array<{ id: string; name: string; playing: boolean; positionMs: number; durationMs: number; loop: boolean }>;
+}

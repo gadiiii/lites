@@ -1,7 +1,8 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useShowStore } from '../store/useShowStore.js';
 import { useShallow } from 'zustand/react/shallow';
-import type { MidiMapping, MidiTarget, ClientMessage } from '../types.js';
+import type { MidiMapping, MidiTarget, ClientMessage, OutputDriverConfig, OutputDriverType } from '../types.js';
+import { resolveUniverseRoutes, usedUniverses } from '@lites/shared';
 import { T } from '../theme.js';
 import { Btn, Input, Select, EmptyState } from '../ui.js';
 
@@ -35,7 +36,7 @@ export default function MidiPage({ ws }: MidiPageProps) {
   const addMapping = () => {
     ws.send({
       type: 'addMidiMapping',
-      label: 'New Mapping',
+      label: 'New mapping',
       source: 'cc',
       channel: 0,
       number: 0,
@@ -72,7 +73,7 @@ export default function MidiPage({ ws }: MidiPageProps) {
         gap: 12,
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <span style={{ fontWeight: 600, color: T.text, fontSize: 13 }}>MIDI Input</span>
+          <span style={{ fontWeight: 600, color: T.text, fontSize: 14 }}>MIDI input</span>
           <Select
             value={activeMidiPort ?? ''}
             onChange={(e) => ws.send({ type: 'setMidiPort', port: e.target.value || null })}
@@ -86,15 +87,15 @@ export default function MidiPage({ ws }: MidiPageProps) {
             Refresh
           </Btn>
         </div>
-        <Btn variant="primary" size="sm" onClick={addMapping}>+ Add Mapping</Btn>
+        <Btn variant="primary" size="sm" onClick={addMapping}>+ Add mapping</Btn>
       </div>
 
       {/* Mapping list */}
       <div style={{ flex: 1, overflowY: 'auto', padding: '8px 16px' }}>
         {midiMappings.length === 0 ? (
-          <EmptyState message='No MIDI mappings.' detail='Click "+ Add Mapping" to create one.' />
+          <EmptyState message='No MIDI mappings.' detail='Click "+ Add mapping" to create one.' />
         ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
             <thead>
               <tr style={{ color: T.muted, borderBottom: `1px solid ${T.border}` }}>
                 <th style={thStyle}>Label</th>
@@ -136,7 +137,7 @@ const thStyle: React.CSSProperties = {
   textAlign: 'left',
   padding: '4px 8px',
   fontWeight: 500,
-  fontSize: 11,
+  fontSize: 12,
 };
 
 const tdStyle: React.CSSProperties = {
@@ -245,13 +246,124 @@ function TargetEditor({ target, fixtures, onUpdate }: {
   );
 }
 
+/** Text field that applies on Enter or blur, so typing doesn't restart the output on every key. */
+function CommitInput({ value, onCommit, ...rest }: Omit<React.ComponentProps<typeof Input>, 'value' | 'onChange'> & {
+  value: string | number;
+  onCommit: (v: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft !== null && draft !== String(value) && (rest.type !== 'number' || draft !== '')) onCommit(draft);
+    setDraft(null);
+  };
+  return (
+    <Input
+      {...rest}
+      value={draft ?? value}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+    />
+  );
+}
+
+/** The settings that belong to one kind of output. */
+function OutputFields({ config, universeLabel, onChange }: {
+  config: OutputDriverConfig;
+  universeLabel: string;
+  onChange: (config: OutputDriverConfig) => void;
+}) {
+  const label: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: T.muted };
+  const clamp = (v: string, min: number, max: number) => Math.min(max, Math.max(min, Math.round(Number(v))));
+  switch (config.driver) {
+    case 'enttec-usb':
+      return (
+        <CommitInput
+          aria-label="Serial port"
+          placeholder="Serial port (e.g. /dev/ttyUSB0)"
+          value={config.serialPort ?? ''}
+          onCommit={(serialPort) => onChange({ ...config, serialPort })}
+          style={{ width: 180 }}
+        />
+      );
+    case 'artnet':
+      return (
+        <>
+          <CommitInput
+            aria-label="Art-Net IP address"
+            placeholder="IP (e.g. 255.255.255.255)"
+            value={config.artnetIp ?? ''}
+            onCommit={(ip) => onChange({ ...config, artnetIp: ip.trim() || undefined })}
+            style={{ width: 150 }}
+          />
+          <label style={label}>
+            {universeLabel}
+            <CommitInput
+              type="number" min={0} max={32767}
+              value={config.artnetUniverse ?? 0}
+              onCommit={(v) => onChange({ ...config, artnetUniverse: clamp(v, 0, 32767) })}
+              style={{ width: 72 }}
+            />
+          </label>
+        </>
+      );
+    case 'sacn':
+      return (
+        <label style={label}>
+          {universeLabel}
+          <CommitInput
+            type="number" min={1} max={63999}
+            value={config.sacnUniverse ?? 1}
+            onCommit={(v) => onChange({ ...config, sacnUniverse: clamp(v, 1, 63999) })}
+            style={{ width: 72 }}
+          />
+        </label>
+      );
+    default:
+      return null;
+  }
+}
+
+const DRIVER_OPTIONS = (
+  <>
+    <option value="enttec-usb">ENTTEC USB Pro</option>
+    <option value="artnet">Art-Net</option>
+    <option value="sacn">sACN (E1.31)</option>
+    <option value="null">None (headless)</option>
+  </>
+);
+
+/** Starting point when a universe gets its own output. */
+function defaultOutput(driver: OutputDriverType, universe: number): OutputDriverConfig {
+  switch (driver) {
+    case 'artnet': return { driver, artnetIp: '255.255.255.255', artnetUniverse: universe - 1 };
+    case 'sacn': return { driver, sacnUniverse: universe };
+    default: return { driver };
+  }
+}
+
+function describeOutput(c: OutputDriverConfig): string {
+  switch (c.driver) {
+    case 'artnet': return `Art-Net universe ${c.artnetUniverse ?? 0}`;
+    case 'sacn': return `sACN universe ${c.sacnUniverse ?? 1}`;
+    case 'enttec-usb': return 'USB Pro';
+    default: return 'Not sent';
+  }
+}
+
 function OutputDriverPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } }) {
-  const { outputDriverConfig, outputDriverStatus } = useShowStore(useShallow((s) => ({
-    outputDriverConfig: s.outputDriverConfig,
-    outputDriverStatus: s.outputDriverStatus,
+  const { config, universeOutputs, status, fixtures } = useShowStore(useShallow((s) => ({
+    config: s.outputDriverConfig,
+    universeOutputs: s.universeOutputs,
+    status: s.outputDriverStatus,
+    fixtures: s.fixtures,
   })));
 
-  const statusColor = outputDriverStatus === 'connected' ? T.success : outputDriverStatus === 'error' ? T.danger : T.dim;
+  const routes = resolveUniverseRoutes(config, universeOutputs, usedUniverses(fixtures));
+  const multi = routes.length > 1 || routes[0].custom;
+  const statusColor = status === 'connected' ? T.success : status === 'error' ? T.danger : T.dim;
+  const setMain = (next: OutputDriverConfig) => ws.send({ type: 'setOutputDriver', config: next });
+  const row: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' };
 
   return (
     <div style={{
@@ -259,63 +371,46 @@ function OutputDriverPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } 
       padding: '10px 16px',
       flexShrink: 0,
       display: 'flex',
-      alignItems: 'center',
-      gap: 12,
-      flexWrap: 'wrap',
+      flexDirection: 'column',
+      gap: 10,
+      maxHeight: '45%',
+      overflowY: 'auto',
     }}>
-      <span style={{ fontWeight: 600, color: T.text, fontSize: 12 }}>DMX Output</span>
-      <span style={{ width: 7, height: 7, borderRadius: '50%', background: statusColor, flexShrink: 0, display: 'inline-block' }} />
-      <Select
-        value={outputDriverConfig.driver}
-        onChange={(e) => ws.send({ type: 'setOutputDriver', config: { ...outputDriverConfig, driver: e.target.value as import('../types.js').OutputDriverType } })}
-      >
-        <option value="enttec-usb">ENTTEC USB Pro</option>
-        <option value="artnet">Art-Net</option>
-        <option value="sacn">sACN (E1.31)</option>
-        <option value="null">None (headless)</option>
-      </Select>
-      {outputDriverConfig.driver === 'enttec-usb' && (
-        <Input
-          placeholder="Serial port (e.g. /dev/ttyUSB0)"
-          value={outputDriverConfig.serialPort ?? ''}
-          onChange={(e) => ws.send({ type: 'setOutputDriver', config: { ...outputDriverConfig, serialPort: e.target.value } })}
-          style={{ width: 180 }}
-        />
-      )}
-      {outputDriverConfig.driver === 'artnet' && (
-        <>
-          <Input
-            placeholder="IP (e.g. 255.255.255.255)"
-            value={outputDriverConfig.artnetIp ?? ''}
-            onChange={(e) => ws.send({ type: 'setOutputDriver', config: { ...outputDriverConfig, artnetIp: e.target.value } })}
-            style={{ width: 150 }}
-          />
-          <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: T.muted }}>
-            Universe:
-            <Input
-              type="number"
-              min={0}
-              max={32767}
-              value={outputDriverConfig.artnetUniverse ?? 0}
-              onChange={(e) => ws.send({ type: 'setOutputDriver', config: { ...outputDriverConfig, artnetUniverse: Number(e.target.value) } })}
-              style={{ width: 60 }}
-            />
-          </label>
-        </>
-      )}
-      {outputDriverConfig.driver === 'sacn' && (
-        <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: T.muted }}>
-          Universe:
-          <Input
-            type="number"
-            min={1}
-            max={63999}
-            value={outputDriverConfig.sacnUniverse ?? 1}
-            onChange={(e) => ws.send({ type: 'setOutputDriver', config: { ...outputDriverConfig, sacnUniverse: Number(e.target.value) } })}
-            style={{ width: 60 }}
-          />
-        </label>
-      )}
+      <div style={row}>
+        <span style={{ fontWeight: 600, color: T.text, fontSize: 13 }}>DMX output</span>
+        <span style={{ width: 7, height: 7, borderRadius: '50%', background: statusColor, flexShrink: 0, display: 'inline-block' }} />
+        <Select
+          aria-label="Main DMX output"
+          value={config.driver}
+          onChange={(e) => setMain({ ...config, driver: e.target.value as OutputDriverType })}
+        >
+          {DRIVER_OPTIONS}
+        </Select>
+        <OutputFields config={config} universeLabel={multi ? 'First universe' : 'Universe'} onChange={setMain} />
+      </div>
+
+      {multi && routes.map((r) => {
+        const own = universeOutputs[r.universe];
+        const setOwn = (next: OutputDriverConfig | null) =>
+          ws.send({ type: 'setUniverseOutput', universe: r.universe, config: next });
+        return (
+          <div key={r.universe} style={row}>
+            <span style={{ fontSize: 13, color: T.textSub, minWidth: 80 }}>Universe {r.universe}</span>
+            <Select
+              aria-label={`Output for universe ${r.universe}`}
+              value={own?.driver ?? 'main'}
+              onChange={(e) => setOwn(e.target.value === 'main' ? null : defaultOutput(e.target.value as OutputDriverType, r.universe))}
+            >
+              <option value="main">Main output</option>
+              {DRIVER_OPTIONS}
+            </Select>
+            {own && <OutputFields config={own} universeLabel="Universe" onChange={setOwn} />}
+            {r.problem
+              ? <span style={{ fontSize: 12, color: T.danger }}>Not sent. {r.problem}</span>
+              : !own && r.config && <span style={{ fontSize: 12, color: T.muted }}>{describeOutput(r.config)}</span>}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -332,8 +427,8 @@ function OscInfoPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } }) {
       alignItems: 'center',
       gap: 16,
     }}>
-      <span style={{ fontWeight: 600, color: T.text, fontSize: 12 }}>OSC</span>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: T.muted }}>
+      <span style={{ fontWeight: 600, color: T.text, fontSize: 13 }}>OSC</span>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: T.muted }}>
         <input
           type="checkbox"
           checked={oscConfig.enabled}
@@ -341,7 +436,7 @@ function OscInfoPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } }) {
         />
         Enabled
       </label>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: T.muted }}>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: T.muted }}>
         UDP Port:
         <Input
           type="number"
@@ -352,7 +447,7 @@ function OscInfoPanel({ ws }: { ws: { send: (msg: ClientMessage) => void } }) {
           style={{ width: 70 }}
         />
       </label>
-      <span style={{ fontSize: 11, color: T.muted }}>
+      <span style={{ fontSize: 12, color: T.muted }}>
         Addresses: /lites/fixture/:id/:param &nbsp;|&nbsp; /lites/preset/:id &nbsp;|&nbsp; /lites/master &nbsp;|&nbsp; /lites/blackout &nbsp;|&nbsp; /lites/cuelist/:id/go
       </span>
     </div>
