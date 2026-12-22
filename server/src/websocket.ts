@@ -19,6 +19,7 @@ import {
   CONTROL_MESSAGE_TYPES,
   ControlCueRef,
   ControlStatus,
+  BackupsMsg,
   CuelistsUpdateMsg,
   DmxUpdateMsg,
   EffectsUpdateMsg,
@@ -192,6 +193,9 @@ const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('timelineJump'), timelineId: z.string().min(1), positionMs: z.number().min(0) }),
 
   // Export / Import
+  z.object({ type: z.literal('listBackups') }),
+  z.object({ type: z.literal('createBackup') }),
+  z.object({ type: z.literal('restoreBackup'), backupId: z.string().min(1) }),
   z.object({ type: z.literal('exportShow') }),
   z.object({ type: z.literal('importShow'), data: z.record(z.unknown()) }),
 
@@ -288,6 +292,12 @@ export class WsServer {
       this.sendToClient(ws, this.buildStateMsg());
       this.sendToClient(ws, this.tempoMsg());
       this.sendToClient(ws, { type: 'undoUpdate', available: this.undoManager.available, label: this.undoManager.peekLabel() });
+      const { recovery } = this.persistence;
+      if (recovery && role === 'admin') {
+        this.sendError(ws, 'SHOW_DAMAGED', recovery.from
+          ? 'The show file was damaged, so lites opened the newest backup. Check that nothing is missing. You can go back to an older one here.'
+          : 'The show file was damaged and there was no backup, so lites started a new show. The damaged file is in the backups folder.');
+      }
       ws.on('message', (data) => { this.handleMessage(ws, data.toString()).catch((e) => console.error('[WS] handleMessage error:', e)); });
       ws.on('close', () => {
         this.laggingClients.delete(ws);
@@ -1039,10 +1049,39 @@ export class WsServer {
         this.sendToClient(ws, { type: 'showExport', data: this.buildFullState() });
         break;
       case 'importShow': {
+        await this.backUpAround('import');
         this.snapshotUndo('import show');
         const imported = msg.data as Partial<ShowState>;
         await this.handleImportShow(imported);
-        this.sendToClient(ws, this.buildStateMsg());
+        await this.backUpAround('auto');
+        this.broadcast(this.buildStateMsg());
+        break;
+      }
+
+      // ── Backups ────────────────────────────────────────────────────────────
+      case 'listBackups':
+        this.persistence.recovery = null; // they've found the way back; stop announcing it
+        await this.sendBackups(ws);
+        break;
+      case 'createBackup':
+        try {
+          await this.persistence.backUp(this.buildFullState(), 'manual');
+          await this.sendBackups(ws, 'created');
+        } catch (e) {
+          console.error('[Persistence] Backup failed:', (e as Error).message);
+          this.sendError(ws, 'BACKUP_FAILED', "Couldn't save a backup. The disk may be full.");
+        }
+        break;
+      case 'restoreBackup': {
+        const show = await this.persistence.readBackup(msg.backupId);
+        if (!show) { this.sendError(ws, 'NOT_FOUND', "That backup can't be read"); await this.sendBackups(ws); break; }
+        await this.backUpAround('restore');
+        this.snapshotUndo('restore backup');
+        // Like the outputs, OSC settings and the stage picture belong to this computer, not the backup
+        this.restoreState({ ...show, oscConfig: this.showState.oscConfig, stageBackground: this.showState.stageBackground });
+        await this.backUpAround('auto');
+        this.broadcast(this.buildStateMsg());
+        await this.sendBackups(ws, 'restored');
         break;
       }
 
@@ -1172,6 +1211,22 @@ export class WsServer {
   /** Start or stop universes as fixtures move between them. */
   private followPatchedUniverses(): void {
     this.outputs.setUniverses(this.patch.getUniverses()).catch(() => this.broadcast(this.outputMsg('error')));
+  }
+
+  // ── Backups ───────────────────────────────────────────────────────────────
+
+  private async sendBackups(ws: WebSocket, done?: BackupsMsg['done']): Promise<void> {
+    this.sendToClient(ws, { type: 'backups', backups: await this.persistence.listBackups(), done });
+  }
+
+  /**
+   * Keep the current show before replacing it, and again (as `auto`) after, or
+   * the newest backup would be the show they just left, and a damaged file
+   * would bring that back. Undo still covers a copy that fails.
+   */
+  private async backUpAround(reason: 'import' | 'restore' | 'auto'): Promise<void> {
+    await this.persistence.backUp(this.buildFullState(), reason)
+      .catch((e) => console.error('[Persistence] Backup failed:', (e as Error).message));
   }
 
   // ── Undo ──────────────────────────────────────────────────────────────────

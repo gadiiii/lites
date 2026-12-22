@@ -189,4 +189,45 @@ describe('control API', () => {
     expect(admin.last('positionsUpdate').positions[pos.id].aims).toEqual({});
     admin.ws.close(); simple.ws.close();
   });
+
+  it('backs up the show and restores it, with undo', async () => {
+    const connect = async (query: string) => {
+      const ws = new WebSocket(`${base.replace('http', 'ws')}/ws?${query}`);
+      const seen: any[] = [];
+      ws.on('message', (d) => seen.push(JSON.parse(d.toString())));
+      await new Promise((r) => ws.on('open', r));
+      const last = (type: string) => seen.filter((m) => m.type === type).at(-1);
+      const send = async (msg: object) => { ws.send(JSON.stringify(msg)); await new Promise((r) => setTimeout(r, 150)); };
+      return { ws, last, send };
+    };
+    const admin = await connect(`token=${API_KEY}`);
+    const simple = await connect('role=simple');
+
+    await admin.send({ type: 'createBackup' });
+    expect(admin.last('backups').done).toBe('created');
+    const backup = admin.last('backups').backups[0];
+    expect(backup).toMatchObject({ reason: 'manual' });
+    expect(backup.cues).toBeGreaterThan(1);
+
+    await admin.send({ type: 'deleteCuelist', cuelistId: 'c1' });
+    expect(admin.last('cuelistsUpdate').cuelists.c1).toBeUndefined();
+
+    await admin.send({ type: 'restoreBackup', backupId: backup.id });
+    expect(admin.last('backups').done).toBe('restored');
+    // The show it replaced, then the one in use: a damaged file must bring back the latter
+    expect(admin.last('backups').backups.slice(0, 2).map((b: any) => [b.reason, b.cues]))
+      .toEqual([['auto', backup.cues], ['restore', 0]]);
+    expect(simple.last('state').payload.cuelists.c1.cues).toHaveLength(backup.cues); // everyone sees it
+    expect(admin.last('state').payload.outputDriverConfig.driver).toBe('null');
+
+    await admin.send({ type: 'undo' });
+    expect(admin.last('state').payload.cuelists.c1).toBeUndefined();
+
+    await admin.send({ type: 'restoreBackup', backupId: '../show' });
+    expect(admin.last('error').code).toBe('NOT_FOUND');
+    await simple.send({ type: 'restoreBackup', backupId: backup.id });
+    expect(simple.last('error').code).toBe('FORBIDDEN');
+    expect((await api('POST', '/api/control', { type: 'restoreBackup', backupId: backup.id })).json.ok).toBe(false);
+    admin.ws.close(); simple.ws.close();
+  });
 });

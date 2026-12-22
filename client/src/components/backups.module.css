@@ -1,0 +1,7 @@
+.dialog { width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); display: flex; flex-direction: column; }
+.notice { padding: 12px 14px; border-radius: 12px; background: var(--dangerDim); color: var(--text); }
+.list { flex: 1; min-height: 72px; margin: 16px -8px 0 0; padding: 0 8px 0 0; list-style: none; overflow-y: auto; scrollbar-width: thin; }
+.row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border2); }
+.text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 14px; color: var(--muted); }
+.text strong { font-size: 16px; font-weight: 600; color: var(--text); }
+.empty { padding: 20px 0; color: var(--muted); }

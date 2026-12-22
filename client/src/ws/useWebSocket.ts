@@ -141,6 +141,13 @@ export function useWebSocket() {
       case 'showExport':
         emitShowExport(msg.data);
         break;
+      case 'backups': {
+        const s = useShowStore.getState();
+        s.applyBackups(msg.backups);
+        if (msg.done === 'created') addToast('success', 'Backup saved');
+        if (msg.done === 'restored') { s.closeBackups(); addToast('success', 'Show restored'); }
+        break;
+      }
       case 'undoUpdate':
         applyUndoUpdate(msg.available, msg.label);
         break;
@@ -149,6 +156,8 @@ export function useWebSocket() {
         break;
       case 'error': {
         console.warn('[WS] Server error:', msg.code, msg.message);
+        // Too important for a message that fades: show it with the way to fix it
+        if (msg.code === 'SHOW_DAMAGED') { useShowStore.getState().openBackups(msg.message); break; }
         const { kind, text } = toastForError(msg.code, msg.message);
         addToast(kind, text);
         break;

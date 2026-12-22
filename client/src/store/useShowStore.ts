@@ -21,6 +21,7 @@ import type {
   OutputDriverConfig,
   UniverseOutputs,
   Preset,
+  ShowBackup,
   Position,
   Profile,
   ShowState,
@@ -72,6 +73,11 @@ interface ShowStore {
   timelinePlayback: Record<string, TimelinePlayback>;
 
   stageBackground: StageBackground | null;
+  /** null until the server has sent the list */
+  backups: ShowBackup[] | null;
+  backupsOpen: boolean;
+  /** Why the backups opened by themselves, when they did */
+  backupsNotice: string | null;
   undoAvailable: boolean;
   undoLabel: string | null;
 
@@ -132,6 +138,9 @@ interface ShowStore {
   applyTimelinesUpdate: (timelines: Record<string, Timeline>, playback: Record<string, TimelinePlayback>) => void;
 
   /** Undo stack availability changed */
+  applyBackups: (backups: ShowBackup[]) => void;
+  openBackups: (notice?: string) => void;
+  closeBackups: () => void;
   applyUndoUpdate: (available: boolean, label: string | null) => void;
 
   /** Stage background image changed */
@@ -191,6 +200,9 @@ export const useShowStore = create<ShowStore>((set, get) => ({
   timelines: {},
   timelinePlayback: {},
   stageBackground: null,
+  backups: null,
+  backupsOpen: false,
+  backupsNotice: null,
   undoAvailable: false,
   undoLabel: null,
   selectedFixtureIds: [],
@@ -264,6 +276,9 @@ export const useShowStore = create<ShowStore>((set, get) => ({
 
   applyTimelinesUpdate: (timelines, timelinePlayback) => set({ timelines, timelinePlayback }),
 
+  applyBackups: (backups) => set({ backups }),
+  openBackups: (notice) => set({ backupsOpen: true, backupsNotice: notice ?? null }),
+  closeBackups: () => set({ backupsOpen: false, backupsNotice: null }),
   applyUndoUpdate: (undoAvailable, undoLabel) => set({ undoAvailable, undoLabel }),
 
   applyStageBackgroundUpdate: (stageBackground) => set({ stageBackground }),

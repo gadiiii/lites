@@ -130,6 +130,19 @@ If two universes would go to the same place, only the first is sent and the othe
 
 ---
 
+## Backups
+
+lites keeps dated copies of the show in `data/backups/`, beside the show file. Open **More → Backups** to go back to one.
+
+- A copy is taken when lites starts, before and after an import or a restore, and before a change if the last copy is more than 10 minutes old. Moving faders and running cues don't count as changes.
+- The newest 30 are kept, plus the last one of each day for 60 days. The newest 50 you save with **Back up now** are kept as well.
+- Restoring brings back fixtures, presets, positions, cues, effects, timelines, MIDI mappings and the Performer page. DMX outputs, OSC settings and the stage picture stay as they are. You can undo a restore.
+- If the show file is damaged, lites starts from the newest backup and says so. The damaged file is kept in the same folder.
+
+The copies are on the same computer as the show. Use **Export show** to keep one somewhere else.
+
+---
+
 ## Environment Variables
 
 | Variable | Default | Description |
@@ -161,6 +174,7 @@ npm start
 ```
 lites/
 ├── data/show.json              # The show: patch, profiles, looks, cues… (auto-saved)
+├── data/backups/               # Dated copies of the show
 ├── shared/src/protocol.ts      # WebSocket message types (server + client)
 ├── server/
 │   ├── src/

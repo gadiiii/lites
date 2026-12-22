@@ -1,7 +1,7 @@
-/** The things nobody should hit mid-show: undo, export, import, shut down. */
+/** The things nobody should hit mid-show: undo, backups, export, import, shut down. */
 import React, { useCallback, useRef } from 'react';
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import { Download, Power, Undo2, Upload } from 'lucide-react';
+import { Download, History, Power, Undo2, Upload } from 'lucide-react';
 import { useShowStore } from '../store/useShowStore.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
 import { confirmAction } from './ConfirmDialog.js';
@@ -57,7 +57,7 @@ export default function MoreMenu({ ws, children, side }: Props) {
     }
     const ok = await confirmAction({
       title: 'Replace the current show?',
-      body: `Importing ${file.name} replaces every fixture, preset and cue in the current show.`,
+      body: `Importing ${file.name} replaces every fixture, preset and cue in the current show. The current show is backed up first.`,
       action: 'Replace show',
       danger: true,
     });
@@ -84,6 +84,7 @@ export default function MoreMenu({ ws, children, side }: Props) {
             <Menu.Item className={css.item} disabled={!available} onSelect={undo}>
               <Undo2 size={20} />{available ? `Undo ${label ?? ''}` : 'Nothing to undo'}
             </Menu.Item>
+            <Menu.Item className={css.item} onSelect={() => useShowStore.getState().openBackups()}><History size={20} />Backups</Menu.Item>
             <Menu.Item className={css.item} onSelect={exportShow}><Download size={20} />Export show</Menu.Item>
             <Menu.Item className={css.item} onSelect={() => fileRef.current?.click()}><Upload size={20} />Import show</Menu.Item>
             <Menu.Separator className={css.separator} />
