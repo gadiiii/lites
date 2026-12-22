@@ -13,8 +13,8 @@
  */
 
 import { randomUUID } from 'crypto';
-import { usedUniverses, FixtureDef, FixtureParams, Group, Profile, ShowState } from '@lites/shared';
-import { DmxEngine, channelIndex } from './dmxEngine.js';
+import { CENTER, isFineChannel, Mounting, usedUniverses, FixtureDef, FixtureParams, Group, Profile, ShowState } from '@lites/shared';
+import { DmxEngine, channelIndex, eachByte } from './dmxEngine.js';
 
 /** Map key separator — param names can't contain NUL */
 const SEP = '\u0000';
@@ -163,9 +163,10 @@ export class Patch {
     if (!fixture) return;
     const profile = this.profiles[fixture.profileId];
     if (!profile) return;
-    const offset = profile.params[paramName];
-    if (offset === undefined) return;
-    const written = this.engine.writeOverlay(channelIndex(fixture, offset), value);
+    if (profile.params[paramName] === undefined) return;
+    eachByte(fixture, profile, paramName, value, (index, byte) => this.engine.writeOverlay(index, byte));
+    const v = Math.max(0, Math.min(255, value));
+    const written = paramName === 'pan' || paramName === 'tilt' ? Math.round(v * 100) / 100 : Math.round(v);
     const key = fixtureId + SEP + paramName;
     this.overlayCur.set(key, written);
     if (this.overlayPrev.get(key) !== written) this.markDirty(fixtureId, paramName, written);
@@ -229,20 +230,21 @@ export class Patch {
 
   // ── CRUD: Fixtures ─────────────────────────────────────────────────────────
 
-  addFixture(name: string, address: number, profileId: string, universe = 1): FixtureDef | null {
+  addFixture(name: string, address: number, profileId: string, universe = 1, mounting: Mounting = {}): FixtureDef | null {
     const profile = this.profiles[profileId];
     if (!profile) return null;
 
     const id = randomUUID().slice(0, 8);
-    const fixture: FixtureDef = { id, name, address, universe, profileId };
+    const fixture: FixtureDef = { id, name, address, universe, profileId, ...mounting };
     this.fixtures[id] = fixture;
 
     this.fixtureParams[id] = this.defaultParams(profile);
+    this.engine.writeFixture(fixture, profile, this.fixtureParams[id]);
     this.updateDimmerIndices();
     return fixture;
   }
 
-  updateFixture(fixtureId: string, changes: { name?: string; address?: number; universe?: number; profileId?: string }): FixtureDef | null {
+  updateFixture(fixtureId: string, changes: { name?: string; address?: number; universe?: number; profileId?: string } & Mounting): FixtureDef | null {
     const fixture = this.fixtures[fixtureId];
     if (!fixture) return null;
 
@@ -287,18 +289,27 @@ export class Patch {
 
   // ── CRUD: Profiles ─────────────────────────────────────────────────────────
 
-  addProfile(name: string, channelCount: number, params: Record<string, number>): Profile {
+  addProfile(name: string, channelCount: number, params: Record<string, number>, defaults?: Record<string, number>): Profile {
     const id = randomUUID().slice(0, 8);
-    const profile: Profile = { id, name, channelCount, params };
+    const profile: Profile = { id, name, channelCount, params, ...(defaults && { defaults }) };
     this.profiles[id] = profile;
     return profile;
   }
 
-  updateProfile(profileId: string, changes: { name?: string; channelCount?: number; params?: Record<string, number> }): Profile | null {
+  updateProfile(profileId: string, changes: { name?: string; channelCount?: number; params?: Record<string, number>; defaults?: Record<string, number> }): Profile | null {
     const profile = this.profiles[profileId];
     if (!profile) return null;
     const updated: Profile = { ...profile, ...changes };
+    const users = Object.values(this.fixtures).filter((f) => f.profileId === profileId);
+    for (const f of users) this.clearFixtureFromUniverse(f); // channels may be about to move
     this.profiles[profileId] = updated;
+    for (const f of users) {
+      const start = this.defaultParams(updated) as Record<string, number>;
+      const now = this.fixtureParams[f.id] as Record<string, number> | undefined;
+      const next = Object.fromEntries(Object.keys(start).map((k) => [k, now?.[k] ?? start[k]]));
+      this.fixtureParams[f.id] = next as FixtureParams;
+      this.engine.writeFixture(f, updated, next);
+    }
     this.updateDimmerIndices();
     return updated;
   }
@@ -345,7 +356,8 @@ export class Patch {
   private defaultParams(profile: Profile): FixtureParams {
     const p: Record<string, number> = {};
     for (const key of Object.keys(profile.params)) {
-      p[key] = 0;
+      if (isFineChannel(profile.params, key)) continue;
+      p[key] = profile.defaults?.[key] ?? (key === 'pan' || key === 'tilt' ? CENTER : 0);
     }
     return p as FixtureParams;
   }

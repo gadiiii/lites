@@ -138,4 +138,55 @@ describe('control API', () => {
     ws.close();
     expect(bpms.slice(-3)).toEqual([128, 125, 125]);
   });
+
+  it('saves a position, and cues and presets recorded there follow when it is re-aimed', async () => {
+    const connect = async (query: string) => {
+      const ws = new WebSocket(`${base.replace('http', 'ws')}/ws?${query}`);
+      const seen: any[] = [];
+      ws.on('message', (d) => seen.push(JSON.parse(d.toString())));
+      await new Promise((r) => ws.on('open', r));
+      const last = (type: string) => seen.filter((m) => m.type === type).at(-1);
+      const send = async (...msgs: object[]) => { for (const m of msgs) ws.send(JSON.stringify(m)); await new Promise((r) => setTimeout(r, 60)); };
+      return { ws, last, send };
+    };
+    const admin = await connect(`token=${API_KEY}`);
+    const aim = (pan: number, tilt: number) => ({ type: 'setFixture', fixtureId: 'mh', params: { pan, tilt } });
+
+    await admin.send(aim(60.25, 70), { type: 'addPosition', name: 'Pulpit', fixtureIds: ['mh', 'par'] });
+    const pos = Object.values(admin.last('positionsUpdate').positions)[0] as any;
+    expect(pos).toMatchObject({ name: 'Pulpit', aims: { mh: { pan: 60.25, tilt: 70 } } }); // the par can't move
+
+    await admin.send(
+      { type: 'savePreset', name: 'Talk' },
+      { type: 'recordCue', cuelistId: 'c1', label: 'Talk', fadeIn: 0, fadeOut: 0, followMode: 'manual' },
+      aim(10, 10),
+      { type: 'recordCue', cuelistId: 'c1', label: 'Elsewhere', fadeIn: 0, fadeOut: 0, followMode: 'manual' },
+      aim(90, 95),
+      { type: 'updatePosition', positionId: pos.id, fixtureIds: ['mh'] },
+    );
+    const cues = () => admin.last('cuelistsUpdate').cuelists.c1.cues;
+    expect(cues().at(-2).values.mh).toMatchObject({ pan: 90, tilt: 95, dimmer: 200 });
+    expect(cues().at(-1).values.mh).toMatchObject({ pan: 10, tilt: 10 });
+    expect((Object.values(admin.last('presetsUpdate').presets) as any[]).find((p) => p.name === 'Talk').values.mh.pan).toBe(90);
+
+    // Undo puts the old aim back everywhere
+    await admin.send({ type: 'undo' });
+    const undone = admin.last('state').payload;
+    expect(undone.positions[pos.id].aims.mh.pan).toBe(60.25);
+    expect(undone.cuelists.c1.cues.at(-2).values.mh.pan).toBe(60.25);
+
+    // The performer page may recall it, but not change it
+    const simple = await connect('role=simple');
+    await simple.send({ type: 'recallPosition', positionId: pos.id });
+    expect(simple.last('dmxUpdate').fixtures.mh).toMatchObject({ pan: 60.25, tilt: 70 });
+    await simple.send({ type: 'deletePosition', positionId: pos.id });
+    expect(simple.last('error').code).toBe('FORBIDDEN');
+    expect((await api('GET', '/api/status')).json.positions).toEqual([{ id: pos.id, name: 'Pulpit' }]);
+    expect((await api('POST', '/api/control', { type: 'recallPosition', positionId: 'nope' })).status).toBe(404);
+
+    // A deleted light leaves its positions
+    await admin.send({ type: 'deleteFixture', fixtureId: 'mh' });
+    expect(admin.last('positionsUpdate').positions[pos.id].aims).toEqual({});
+    admin.ws.close(); simple.ws.close();
+  });
 });

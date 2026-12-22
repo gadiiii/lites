@@ -13,7 +13,7 @@
  */
 
 import { randomUUID } from 'crypto';
-import type { Timeline, TimelineEvent, TimelinePlayback } from '@lites/shared';
+import { fadeValue, Timeline, TimelineEvent, TimelinePlayback } from '@lites/shared';
 import type { Patch } from './patch.js';
 
 interface PlaybackState {
@@ -103,7 +103,7 @@ export class TimelineEngine {
     for (const { prev, ev } of held.values()) {
       const from = prev ?? base[ev.fixtureId]?.[ev.param] ?? 0;
       const t = ev.fadeIn > 0 ? Math.min(1, (pos - ev.time) / ev.fadeIn) : 1;
-      this.patch.writeRawParam(ev.fixtureId, ev.param, from + (ev.value - from) * t);
+      this.patch.writeRawParam(ev.fixtureId, ev.param, fadeValue(ev.param, from, ev.value, t));
     }
   }
 

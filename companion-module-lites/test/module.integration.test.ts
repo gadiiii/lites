@@ -54,6 +54,7 @@ function showFile(): string {
 		fixtureParams: { f1: { dimmer: 0, red: 0, green: 0, blue: 0 }, f2: { dimmer: 0, red: 0, green: 0, blue: 0 } },
 		fixturePositions: {},
 		groups: { g1: { id: 'g1', name: 'Front', fixtureIds: ['f1', 'f2'] } },
+		positions: { pos1: { id: 'pos1', name: 'Pulpit', aims: { f1: { pan: 40.5, tilt: 60 } }, createdAt: 0 } },
 		presets: { p1: { id: 'p1', name: 'Red Wash', values: { f1: { red: 255 } }, createdAt: 0 } },
 		cuelists: {
 			c1: { id: 'c1', name: 'Main', cues: [
@@ -127,7 +128,7 @@ describe('lites Companion module (live server)', () => {
 		expect(cuelistOpt.choices).toEqual([{ id: 'c1', label: 'Main' }])
 		expect(mod.actions.cuelist_jump.options[0].choices.map((c: any) => c.label)).toEqual(['Main: 1 Open', 'Main: 2 Verse'])
 		expect(Object.keys(mod.variableDefs)).toEqual(expect.arrayContaining(['blackout', 'master', 'cl_main_cue', 'tl_intro_time']))
-		expect(mod.presetSections.map((s: any) => s.id)).toEqual(['cuelists', 'presets', 'master', 'tempo', 'groups', 'effects', 'timelines'])
+		expect(mod.presetSections.map((s: any) => s.id)).toEqual(['cuelists', 'presets', 'positions', 'master', 'tempo', 'groups', 'effects', 'timelines'])
 		expect(mod.presets.cl_c1_go.style.text).toBe('GO\\n$(lites:cl_main_next)')
 	})
 
@@ -170,6 +171,20 @@ describe('lites Companion module (live server)', () => {
 		ws.close()
 		expect(params.f1).toMatchObject({ dimmer: 255, red: 255, green: 255 })
 		expect(params.f2).toMatchObject({ dimmer: 255, red: 0, green: 255 })
+	})
+
+	it('offers saved positions and aims the lights at them', async () => {
+		expect(mod.presets.position_pos1).toMatchObject({ name: 'Pulpit' })
+		run('position_recall', { position: 'pos1', fade: 0 })
+		const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${API_KEY}`)
+		const params = await new Promise<any>((resolve) => {
+			ws.addEventListener('message', (e) => {
+				const m = JSON.parse(String(e.data))
+				if (m.type === 'state') resolve(m.payload.fixtureParams)
+			})
+		})
+		ws.close()
+		expect(params.f1).toMatchObject({ pan: 40.5, tilt: 60 })
 	})
 
 	it('effect toggle and timeline transport drive feedbacks and time variables', async () => {

@@ -28,6 +28,7 @@ interface OflProfile {
   name: string;
   channelCount: number;
   params: Record<string, number>;
+  defaults?: Record<string, number>;
 }
 
 export default function OflSearchModal({ onImport, onClose }: Props) {
@@ -78,6 +79,7 @@ export default function OflSearchModal({ onImport, onClose }: Props) {
         name: fixture.name,
         channelCount: fixture.channelCount,
         params: fixture.params,
+        defaults: fixture.defaults,
       };
 
       onImport(profile);

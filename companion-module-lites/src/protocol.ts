@@ -17,6 +17,11 @@ export interface Preset {
 	name: string
 }
 
+export interface Position {
+	id: string
+	name: string
+}
+
 export interface Cue {
 	id: string
 	label: string
@@ -65,6 +70,7 @@ export interface LitesState {
 	tempoBpm: number
 	groups: Record<string, Group>
 	presets: Record<string, Preset>
+	positions: Record<string, Position>
 	cuelists: Record<string, Cuelist>
 	cuelistPlayback: Record<string, CuelistPlayback>
 	effectTemplates: EffectTemplate[]
@@ -77,6 +83,7 @@ export type ServerMessage =
 	| { type: 'state'; payload: LitesState }
 	| { type: 'dmxUpdate'; blackout: boolean; masterDimmer: number }
 	| { type: 'presetsUpdate'; presets: Record<string, Preset> }
+	| { type: 'positionsUpdate'; positions: Record<string, Position> }
 	| { type: 'effectsUpdate'; effectInstances: EffectInstance[] }
 	| { type: 'tempoUpdate'; bpm: number }
 	| { type: 'cuelistsUpdate'; cuelists: Record<string, Cuelist>; cuelistPlayback: Record<string, CuelistPlayback> }
@@ -89,6 +96,7 @@ export type ClientMessage =
 	| { type: 'cuelistGo' | 'cuelistBack' | 'cuelistStop'; cuelistId: string }
 	| { type: 'jumpToCue'; cuelistId: string; cueId: string }
 	| { type: 'recallPreset'; presetId: string; fadeMs?: number }
+	| { type: 'recallPosition'; positionId: string; fadeMs?: number }
 	| { type: 'setBlackout'; active: boolean }
 	| { type: 'toggleBlackout' }
 	| { type: 'setMasterDimmer'; value: number }

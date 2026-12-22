@@ -11,8 +11,9 @@
  */
 
 import { randomUUID } from 'crypto';
-import { Cue, Cuelist, CuelistPlayback, FixtureParams, FollowMode } from '@lites/shared';
+import { Cue, Cuelist, CuelistPlayback, fadeValue, FixtureParams, FollowMode, Position } from '@lites/shared';
 import { Patch } from './patch.js';
+import { followPosition } from './positions.js';
 
 interface FadeState {
   fromValues: Record<string, Partial<FixtureParams>>;
@@ -71,10 +72,11 @@ export class CuelistEngine {
 
         for (const [param, toVal] of Object.entries(toParams)) {
           const fromVal = (fromParams as Record<string, number>)[param] ?? 0;
-          const goingUp = (toVal ?? 0) >= fromVal;
+          // Movement has no up or down: both axes keep one time, so lights travel straight
+          const goingUp = param === 'pan' || param === 'tilt' || (toVal ?? 0) >= fromVal;
           const duration = goingUp ? fading.fadeInMs : fading.fadeOutMs;
           const t = duration > 0 ? Math.min(1, elapsed / duration) : 1;
-          lerped[param] = fromVal + ((toVal ?? 0) - fromVal) * t;
+          lerped[param] = fadeValue(param, fromVal, toVal ?? 0, t);
         }
 
         this.patch.applyFixtureParams(fixtureId, lerped as Partial<FixtureParams>);
@@ -269,6 +271,18 @@ export class CuelistEngine {
 
     cl.cues.push(cue);
     return cue;
+  }
+
+  /** Move every cue that uses this position to where it now points. True if any did. */
+  followPosition(position: Position): boolean {
+    let changed = false;
+    for (const cl of this.cuelists.values()) {
+      for (const cue of cl.cues) {
+        const values = followPosition(cue, position);
+        if (values) { cue.values = values; changed = true; }
+      }
+    }
+    return changed;
   }
 
   updateCue(

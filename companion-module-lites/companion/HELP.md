@@ -16,6 +16,7 @@ The presets are built from your show and update when you change it:
 
 - **Cuelists**: GO (shows the next cue, amber while fading), BACK, STOP, a current-cue display, and one button per cue (green when active).
 - **Presets**: one recall button per preset.
+- **Positions**: one button per saved position, to aim the moving lights.
 - **Master & blackout**: blackout toggle (red when active), master level display, ±10 %, full.
 - **Tempo**: TAP (shows the current BPM), +1 and −1 BPM.
 - **Groups**: flash (while held), full, off.
@@ -24,7 +25,7 @@ The presets are built from your show and update when you change it:
 
 ### Actions
 
-Cuelist GO / BACK / STOP / jump to cue · Preset recall with fade time · Blackout on / off / toggle · Grand master set / adjust (good on encoders) · Group dimmer, colour and flash · Effect on / off / toggle · All effects off · Tempo tap / set / adjust (good on encoders) · Timeline play / pause / toggle / stop & rewind
+Cuelist GO / BACK / STOP / jump to cue · Preset recall with fade time · Position recall with move time · Blackout on / off / toggle · Grand master set / adjust (good on encoders) · Group dimmer, colour and flash · Effect on / off / toggle · All effects off · Tempo tap / set / adjust (good on encoders) · Timeline play / pause / toggle / stop & rewind
 
 ### Feedbacks
 

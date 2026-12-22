@@ -5,6 +5,7 @@ import {
 	effectChoices,
 	first,
 	groupChoices,
+	positionChoices,
 	presetChoices,
 	timelineChoices,
 } from './choices.js'
@@ -18,6 +19,7 @@ export type ActionsSchema = {
 	cuelist_stop: { options: { cuelist: string } }
 	cuelist_jump: { options: { cue: string } }
 	preset_recall: { options: { preset: string; fade: number } }
+	position_recall: { options: { position: string; fade: number } }
 	blackout: { options: { mode: OnOffToggle } }
 	master_set: { options: { level: number } }
 	master_adjust: { options: { delta: number } }
@@ -43,6 +45,7 @@ export function UpdateActions(self: ModuleInstance): void {
 	const cuelists = cuelistChoices(s)
 	const cues = cueChoices(s)
 	const presets = presetChoices(s)
+	const positions = positionChoices(s)
 	const groups = groupChoices(s)
 	const effects = effectChoices(s)
 	const timelines = timelineChoices(s)
@@ -86,6 +89,16 @@ export function UpdateActions(self: ModuleInstance): void {
 			],
 			callback: ({ options }) =>
 				void send({ type: 'recallPreset', presetId: options.preset, fadeMs: Math.round(Number(options.fade || 0) * 1000) }),
+		},
+		position_recall: {
+			name: 'Position: recall',
+			description: 'Aim the moving lights at a saved position',
+			options: [
+				{ id: 'position', type: 'dropdown', label: 'Position', choices: positions, default: first(positions) },
+				{ id: 'fade', type: 'number', label: 'Move time (seconds)', default: 0, min: 0, max: 60, step: 0.1 },
+			],
+			callback: ({ options }) =>
+				void send({ type: 'recallPosition', positionId: options.position, fadeMs: Math.round(Number(options.fade || 0) * 1000) }),
 		},
 		blackout: {
 			name: 'Blackout',

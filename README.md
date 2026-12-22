@@ -172,6 +172,7 @@ lites/
 │   │   ├── cuelistEngine.ts    # Cuelists with split fades + follow
 │   │   ├── effectsEngine.ts    # Color, movement and level effects; show tempo
 │   │   ├── timelineEngine.ts   # Time-coded event playback
+│   │   ├── positions.ts        # Links presets and cues to saved positions
 │   │   ├── midi.ts / osc.ts    # External control
 │   │   ├── output/             # ENTTEC USB Pro, Art-Net, sACN, null drivers
 │   │   ├── websocket.ts        # Message routing + broadcast
@@ -208,6 +209,14 @@ Effects run in the overlay layer, so pausing one brings the look underneath stra
 - **Spread** delays each fixture behind its neighbour. Left → right, right → left and center out use the positions on the stage view, so drag fixtures to where they really hang.
 - **Tempo** is shared by the whole show. Tap it in the top bar, on the Effects page, or from Companion. Effects set to *Follow tempo* stay on the beat together, from one cycle every 8 beats to four per beat.
 
+### Moving lights
+
+- **Setup:** make a profile from the *Moving head* template, or import one, then add the light. `panFine` and `tiltFine` name the 16-bit fine channels; lites fills them in for smooth movement. If a light hangs upside down, flip or swap its axes in the fixture's settings.
+- **Starting values** in the profile open a shutter that is closed at 0. New lights start centered.
+- **Aiming:** select the lights on Live and open *Position*. *Fine* nudges each light from where it is.
+- **Saved positions** store the aim of each light. Presets and cues remember which position a light was at when they were saved, so re-aiming *Pulpit* updates every one that uses it.
+- Gobos, color wheels, shutters and built-in programs jump during a fade instead of passing through every slot.
+
 ### Live updates
 
 - While dragging a control, the client merges edits for all selected fixtures into one `setFixtures` message per animation frame.
@@ -232,7 +241,7 @@ npm run typecheck   # shared + server + client
 
 `companion-module-lites/` is a [Bitfocus Companion](https://bitfocus.io/companion) module (Companion 4.3 or later). Its buttons show live state:
 
-- **Actions:** cuelist GO, BACK, STOP and jump to cue; preset recall with a fade time; blackout; grand master set and adjust; group dimmer, colour and flash; effect on/off and all off; tempo tap, set and adjust; timeline transport.
+- **Actions:** cuelist GO, BACK, STOP and jump to cue; preset recall with a fade time; position recall with a move time; blackout; grand master set and adjust; group dimmer, colour and flash; effect on/off and all off; tempo tap, set and adjust; timeline transport.
 - **Feedbacks:** blackout on, active cue, cuelist fading, effect running, timeline playing.
 - **Variables:** blackout, master %, and per-cuelist and per-timeline variables such as `$(lites:cl_main_next)` and `$(lites:tl_intro_time)`.
 - **Presets:** ready-made buttons built from your show, which update when the show changes.
@@ -255,7 +264,7 @@ For HTTP buttons, scripts, or anything else that can send a request. When a pass
 
 | Endpoint | |
 |---|---|
-| `GET /api/status` | Blackout, master, tempo, each cuelist's active and next cue, presets, groups, effects, timelines |
+| `GET /api/status` | Blackout, master, tempo, each cuelist's active and next cue, presets, positions, groups, effects, timelines |
 | `POST /api/control` | One command, or an array of commands run in order; returns `{ ok, status }` |
 
 ```bash
@@ -264,7 +273,7 @@ curl -X POST http://lites.local:3000/api/control \
   -d '{"type":"cuelistGo","cuelistId":"c1"}'
 ```
 
-Commands: `cuelistGo` / `cuelistBack` / `cuelistStop` / `jumpToCue`, `recallPreset` (with `fadeMs`), `applyScene`, `setBlackout` / `toggleBlackout`, `setMasterDimmer` / `adjustMasterDimmer`, `setFixture` / `setFixtures` / `setGroup`, `flash`, `toggleEffect`, `tapTempo` / `setTempo` / `adjustTempo`, `timelineGo` / `timelineStop` / `timelineJump`. The message shapes are in `shared/src/protocol.ts`.
+Commands: `cuelistGo` / `cuelistBack` / `cuelistStop` / `jumpToCue`, `recallPreset` and `recallPosition` (with `fadeMs`), `applyScene`, `setBlackout` / `toggleBlackout`, `setMasterDimmer` / `adjustMasterDimmer`, `setFixture` / `setFixtures` / `setGroup`, `flash`, `toggleEffect`, `tapTempo` / `setTempo` / `adjustTempo`, `timelineGo` / `timelineStop` / `timelineJump`. The message shapes are in `shared/src/protocol.ts`.
 
 Errors: 400 for invalid input, 403 for commands that edit the show (those need the UI), 404 for unknown ids.
 

@@ -12,6 +12,7 @@ export function emptyState(): LitesState {
 		tempoBpm: 120,
 		groups: {},
 		presets: {},
+		positions: {},
 		cuelists: {},
 		cuelistPlayback: {},
 		effectTemplates: [],
@@ -133,6 +134,7 @@ export function structureKey(state: LitesState): string {
 	return JSON.stringify([
 		Object.values(state.cuelists).map((c) => [c.id, c.name, c.cues.map((q) => [q.id, q.label, q.number])]),
 		Object.values(state.presets).map((p) => [p.id, p.name]),
+		Object.values(state.positions).map((p) => [p.id, p.name]),
 		Object.values(state.groups).map((g) => [g.id, g.name]),
 		state.effectInstances.map((e) => [e.id, e.templateId]),
 		Object.values(state.timelines).map((t) => [t.id, t.name]),

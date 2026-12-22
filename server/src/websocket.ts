@@ -15,6 +15,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { z } from 'zod';
 import {
   ClientMessage,
+  CENTER,
   CONTROL_MESSAGE_TYPES,
   ControlCueRef,
   ControlStatus,
@@ -25,6 +26,7 @@ import {
   SPREAD_MODES,
   TEMPO_MIN,
   TEMPO_MAX,
+  Aim,
   FixtureParams,
   Group,
   MidiMapping,
@@ -51,6 +53,7 @@ import { MidiEngine } from './midi.js';
 import { OscServer } from './osc.js';
 import { Auth } from './auth.js';
 import { UndoManager } from './undo.js';
+import { followPosition, linkAims } from './positions.js';
 import type { OutputRouter } from './output/OutputRouter.js';
 import { config } from './config.js';
 
@@ -93,6 +96,9 @@ const TimelineEventSchema = z.object({
   fadeIn: z.number().min(0),
 });
 
+const MountingShape = { panInvert: z.boolean().optional(), tiltInvert: z.boolean().optional(), panTiltSwap: z.boolean().optional() };
+const FadeMsSchema = z.number().min(0).max(60000).optional();
+
 const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('getState') }),
   z.object({ type: z.literal('setFixture'), fixtureId: z.string().min(1), params: FixtureParamsPartialSchema }),
@@ -105,11 +111,11 @@ const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('setMasterDimmer'), value: z.number().min(0).max(255) }),
 
   // Patch CRUD
-  z.object({ type: z.literal('addFixture'), name: z.string().min(1), address: z.number().int().min(1).max(512), universe: UniverseSchema.optional(), profileId: z.string().min(1) }),
-  z.object({ type: z.literal('updateFixture'), fixtureId: z.string().min(1), changes: z.object({ name: z.string().min(1).optional(), address: z.number().int().min(1).max(512).optional(), universe: UniverseSchema.optional(), profileId: z.string().min(1).optional() }) }),
+  z.object({ type: z.literal('addFixture'), name: z.string().min(1), address: z.number().int().min(1).max(512), universe: UniverseSchema.optional(), profileId: z.string().min(1), ...MountingShape }),
+  z.object({ type: z.literal('updateFixture'), fixtureId: z.string().min(1), changes: z.object({ name: z.string().min(1).optional(), address: z.number().int().min(1).max(512).optional(), universe: UniverseSchema.optional(), profileId: z.string().min(1).optional(), ...MountingShape }) }),
   z.object({ type: z.literal('deleteFixture'), fixtureId: z.string().min(1) }),
-  z.object({ type: z.literal('addProfile'), name: z.string().min(1), channelCount: z.number().int().min(1).max(512), params: z.record(z.number().int().min(0).max(511)) }),
-  z.object({ type: z.literal('updateProfile'), profileId: z.string().min(1), changes: z.object({ name: z.string().min(1).optional(), channelCount: z.number().int().min(1).max(512).optional(), params: z.record(z.number().int().min(0).max(511)).optional() }) }),
+  z.object({ type: z.literal('addProfile'), name: z.string().min(1), channelCount: z.number().int().min(1).max(512), params: z.record(z.number().int().min(0).max(511)), defaults: FixtureParamsPartialSchema.optional() }),
+  z.object({ type: z.literal('updateProfile'), profileId: z.string().min(1), changes: z.object({ name: z.string().min(1).optional(), channelCount: z.number().int().min(1).max(512).optional(), params: z.record(z.number().int().min(0).max(511)).optional(), defaults: FixtureParamsPartialSchema.optional() }) }),
   z.object({ type: z.literal('deleteProfile'), profileId: z.string().min(1) }),
 
   // Groups
@@ -124,6 +130,12 @@ const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('deletePreset'), presetId: z.string().min(1) }),
   z.object({ type: z.literal('renamePreset'), presetId: z.string().min(1), name: z.string().min(1) }),
   z.object({ type: z.literal('updatePreset'), presetId: z.string().min(1), fixtureIds: z.array(z.string()).optional() }),
+
+  // Positions
+  z.object({ type: z.literal('addPosition'), name: z.string().min(1), fixtureIds: z.array(z.string()).min(1) }),
+  z.object({ type: z.literal('updatePosition'), positionId: z.string().min(1), name: z.string().min(1).optional(), fixtureIds: z.array(z.string()).min(1).optional() }),
+  z.object({ type: z.literal('deletePosition'), positionId: z.string().min(1) }),
+  z.object({ type: z.literal('recallPosition'), positionId: z.string().min(1), fixtureIds: z.array(z.string()).optional(), fadeMs: FadeMsSchema }),
 
   // Effects
   z.object({ type: z.literal('addEffect'), templateId: z.string().min(1), fixtureIds: z.array(z.string()).min(1), ...EffectOptionsShape }),
@@ -149,7 +161,7 @@ const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('flash'), fixtureIds: z.array(z.string()).min(1), active: z.boolean() }),
 
   // Simple page
-  z.object({ type: z.literal('updateSimplePage'), config: z.object({ title: z.string(), columns: z.union([z.literal(2), z.literal(3), z.literal(4)]), tiles: z.array(z.object({ id: z.string(), type: z.enum(['preset', 'cuelistGo', 'blackout', 'flash', 'scene']), label: z.string(), color: z.string().optional(), order: z.number(), presetId: z.string().optional(), cuelistId: z.string().optional(), fixtureIds: z.array(z.string()).optional(), sceneValues: z.record(z.record(z.number())).optional(), fadeMs: z.number().min(0).max(60000).optional() })), defaultFadeMs: z.number().min(0).max(60000).optional() }) }),
+  z.object({ type: z.literal('updateSimplePage'), config: z.object({ title: z.string(), columns: z.union([z.literal(2), z.literal(3), z.literal(4)]), tiles: z.array(z.object({ id: z.string(), type: z.enum(['preset', 'cuelistGo', 'blackout', 'flash', 'scene', 'position']), label: z.string(), color: z.string().optional(), order: z.number(), presetId: z.string().optional(), positionId: z.string().optional(), cuelistId: z.string().optional(), fixtureIds: z.array(z.string()).optional(), sceneValues: z.record(z.record(z.number())).optional(), fadeMs: z.number().min(0).max(60000).optional() })), defaultFadeMs: z.number().min(0).max(60000).optional() }) }),
 
   // Output driver
   z.object({ type: z.literal('setOutputDriver'), config: OutputDriverConfigSchema }),
@@ -201,7 +213,7 @@ const BACKPRESSURE_BYTES = 256 * 1024;
 const CONTROL_ALLOWED: Set<string> = new Set(CONTROL_MESSAGE_TYPES);
 
 const SIMPLE_ALLOWED: Set<string> = new Set([
-  'getState', 'setBlackout', 'toggleBlackout', 'recallPreset', 'cuelistGo', 'flash', 'applyScene',
+  'getState', 'setBlackout', 'toggleBlackout', 'recallPreset', 'cuelistGo', 'flash', 'applyScene', 'recallPosition',
 ]);
 
 export class WsServer {
@@ -415,6 +427,7 @@ export class WsServer {
       return;
     }
 
+    this.fadeEngine.release(preset.values);
     const changed: Record<string, Partial<FixtureParams>> = {};
     for (const [fixtureId, params] of Object.entries(preset.values)) {
       const merged = this.patch.applyFixtureParams(fixtureId, params);
@@ -434,6 +447,7 @@ export class WsServer {
       return;
     }
 
+    this.fadeEngine.release(sceneValues);
     const changed: Record<string, Partial<FixtureParams>> = {};
     for (const [fixtureId, params] of Object.entries(sceneValues)) {
       const merged = this.patch.applyFixtureParams(fixtureId, params);
@@ -500,6 +514,7 @@ export class WsServer {
       if (typeof m.cueId === 'string' && !cl.cues.some((c) => c.id === m.cueId)) return `Cue "${m.cueId}" not found`;
     }
     if (typeof m.presetId === 'string' && !this.showState.presets[m.presetId]) return `Preset "${m.presetId}" not found`;
+    if (typeof m.positionId === 'string' && !this.showState.positions[m.positionId]) return `Position "${m.positionId}" not found`;
     if (typeof m.timelineId === 'string' && !this.timelineEngine.getTimelines()[m.timelineId]) return `Timeline "${m.timelineId}" not found`;
     return null;
   }
@@ -528,6 +543,7 @@ export class WsServer {
         };
       }),
       presets: Object.values(this.showState.presets).map((p) => ({ id: p.id, name: p.name })),
+      positions: Object.values(this.showState.positions).map((p) => ({ id: p.id, name: p.name })),
       groups: Object.values(this.patch.getGroups()).map((g) => ({ id: g.id, name: g.name, fixtureIds: g.fixtureIds })),
       effects: this.effectsEngine.getInstances().map((e) => ({
         id: e.id, name: templates.get(e.templateId) ?? e.templateId, active: e.active, fixtureIds: e.fixtureIds,
@@ -618,7 +634,8 @@ export class WsServer {
           const names = conflicts.map((c) => `${c.fixtureName} (ch ${c.start}–${c.end})`).join(', ');
           this.sendError(ws, 'ADDRESS_CONFLICT', `Address overlaps: ${names}`);
         }
-        const fixture = this.patch.addFixture(msg.name, msg.address, msg.profileId, msg.universe);
+        const fixture = this.patch.addFixture(msg.name, msg.address, msg.profileId, msg.universe,
+          { panInvert: msg.panInvert, tiltInvert: msg.tiltInvert, panTiltSwap: msg.panTiltSwap });
         if (!fixture) { this.sendError(ws, 'NOT_FOUND', 'Profile not found'); break; }
         const count = Object.keys(this.patch.getFixtures()).length;
         const col = (count - 1) % 5;
@@ -660,6 +677,10 @@ export class WsServer {
         if (!fx) { this.sendError(ws, 'NOT_FOUND', 'Fixture not found'); break; }
         this.snapshotUndo(`delete fixture "${fx.name}"`);
         this.patch.deleteFixture(msg.fixtureId);
+        this.setPositions(Object.fromEntries(Object.values(this.showState.positions).map((p) => {
+          const { [msg.fixtureId]: _gone, ...aims } = p.aims;
+          return [p.id, { ...p, aims }];
+        })));
         this.syncStateFromPatch();
         this.syncGroups();
         this.persistence.scheduleSave(this.showState);
@@ -668,7 +689,7 @@ export class WsServer {
         break;
       }
       case 'addProfile': {
-        this.patch.addProfile(msg.name, msg.channelCount, msg.params);
+        this.patch.addProfile(msg.name, msg.channelCount, msg.params, msg.defaults);
         this.syncStateFromPatch();
         this.persistence.scheduleSave(this.showState);
         this.broadcastPatchUpdate();
@@ -726,7 +747,7 @@ export class WsServer {
         for (const id of fixtureIds) {
           if (allParams[id]) values[id] = { ...allParams[id] };
         }
-        const preset: Preset = { id: this.newId(), name: msg.name, values, createdAt: Date.now() };
+        const preset: Preset = { id: this.newId(), name: msg.name, values, aimedAt: linkAims(values, this.showState.positions), createdAt: Date.now() };
         this.showState = { ...this.showState, presets: { ...this.showState.presets, [preset.id]: preset } };
         this.persistence.scheduleSave(this.showState);
         this.broadcast({ type: 'presetsUpdate', presets: this.showState.presets } as PresetsUpdateMsg);
@@ -770,9 +791,52 @@ export class WsServer {
           const p = this.showState.fixtureParams[id];
           if (p) newValues[id] = { ...p };
         }
-        this.showState = { ...this.showState, presets: { ...this.showState.presets, [msg.presetId]: { ...preset, values: newValues } } };
+        this.showState = { ...this.showState, presets: { ...this.showState.presets, [msg.presetId]: { ...preset, values: newValues, aimedAt: linkAims(newValues, this.showState.positions) } } };
         this.persistence.scheduleSave(this.showState);
         this.broadcast({ type: 'presetsUpdate', presets: this.showState.presets } as PresetsUpdateMsg);
+        break;
+      }
+
+      // ── Positions ──────────────────────────────────────────────────────────
+      case 'addPosition': {
+        const aims = this.currentAims(msg.fixtureIds);
+        if (Object.keys(aims).length === 0) { this.sendError(ws, 'CONFLICT', 'None of these lights can move'); break; }
+        const id = this.newId();
+        this.setPositions({ ...this.showState.positions, [id]: { id, name: msg.name, aims, createdAt: Date.now() } });
+        break;
+      }
+      case 'updatePosition': {
+        const old = this.showState.positions[msg.positionId];
+        if (!old) { this.sendError(ws, 'NOT_FOUND', 'Position not found'); break; }
+        this.snapshotUndo(`change position "${old.name}"`);
+        const position = { ...old, name: msg.name ?? old.name, aims: { ...old.aims, ...this.currentAims(msg.fixtureIds ?? []) } };
+        this.setPositions({ ...this.showState.positions, [old.id]: position });
+        if (!msg.fixtureIds) break;
+        const presets = { ...this.showState.presets };
+        for (const p of Object.values(presets)) {
+          const values = followPosition(p, position);
+          if (values) presets[p.id] = { ...p, values };
+        }
+        this.showState = { ...this.showState, presets };
+        this.broadcast({ type: 'presetsUpdate', presets });
+        if (this.cuelistEngine.followPosition(position)) { this.syncCuelists(); this.broadcastCuelistUpdate(); }
+        this.persistence.scheduleSave(this.showState);
+        break;
+      }
+      case 'deletePosition': {
+        const { [msg.positionId]: doomed, ...rest } = this.showState.positions;
+        if (!doomed) { this.sendError(ws, 'NOT_FOUND', 'Position not found'); break; }
+        this.snapshotUndo(`delete position "${doomed.name}"`);
+        this.setPositions(rest);
+        break;
+      }
+      case 'recallPosition': {
+        const position = this.showState.positions[msg.positionId];
+        if (!position) { this.sendError(ws, 'NOT_FOUND', 'Position not found'); break; }
+        const ids = msg.fixtureIds ?? Object.keys(position.aims);
+        this.handleApplyScene(Object.fromEntries(
+          ids.filter((id) => position.aims[id]).map((id) => [id, { ...position.aims[id] } as Partial<FixtureParams>]),
+        ), msg.fadeMs ?? 0);
         break;
       }
 
@@ -825,6 +889,7 @@ export class WsServer {
       case 'recordCue': {
         const cue = this.cuelistEngine.recordCue(msg.cuelistId, msg.label, msg.fadeIn, msg.fadeOut, msg.followMode, msg.followTime, msg.cueId);
         if (!cue) { this.sendError(ws, 'NOT_FOUND', 'Cuelist not found'); break; }
+        if (!msg.cueId) cue.aimedAt = linkAims(cue.values, this.showState.positions);
         this.syncCuelists(); this.persistence.scheduleSave(this.showState); this.broadcastCuelistUpdate(); break;
       }
       case 'updateCue': {
@@ -1031,6 +1096,7 @@ export class WsServer {
    * Only the changed params go over the wire, not the fixture's full state.
    */
   private handleSetFixtures(sender: WebSocket | null, updates: Record<string, Partial<FixtureParams>>): void {
+    this.fadeEngine.release(updates);
     const changed: Record<string, Partial<FixtureParams>> = {};
     for (const [fixtureId, params] of Object.entries(updates)) {
       if (!this.patch.applyFixtureParams(fixtureId, params, { live: false })) {
@@ -1043,6 +1109,24 @@ export class WsServer {
     this.syncStateFromPatch();
     this.persistence.scheduleSave(this.showState);
     this.broadcastVolatile({ type: 'dmxUpdate', fixtures: changed, blackout: this.engine.isBlackout(), masterDimmer: this.engine.getMasterDimmer() } as DmxUpdateMsg, sender ?? undefined);
+  }
+
+  /** Where these lights point now. Lights that can't move are left out. */
+  private currentAims(fixtureIds: string[]): Record<string, Aim> {
+    const aims: Record<string, Aim> = {};
+    for (const id of fixtureIds) {
+      const profile = this.patch.getProfile(this.patch.getFixture(id)?.profileId ?? '');
+      const now = this.patch.getFixtureParams()[id];
+      if (profile?.params.pan === undefined || profile.params.tilt === undefined || !now) continue;
+      aims[id] = { pan: now.pan ?? CENTER, tilt: now.tilt ?? CENTER };
+    }
+    return aims;
+  }
+
+  private setPositions(positions: ShowState['positions']): void {
+    this.showState = { ...this.showState, positions };
+    this.persistence.scheduleSave(this.showState);
+    this.broadcast({ type: 'positionsUpdate', positions });
   }
 
   private handleMoveFixture(fixtureId: string, x: number, y: number): void {
@@ -1144,6 +1228,7 @@ export class WsServer {
     const newState: ShowState = {
       ...this.showState,
       ...imported,
+      positions: imported.positions ?? {}, // older exports have none; the current ones don't fit another rig
       blackout: false,
       effectTemplates: [],
       cuelistPlayback: {},

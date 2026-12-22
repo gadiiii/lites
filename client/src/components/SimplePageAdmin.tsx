@@ -25,6 +25,7 @@ interface Props {
 
 const TILE_TYPES: { id: SimpleTileType; label: string; description: string }[] = [
   { id: 'preset',    label: 'Preset',    description: 'Recall a saved preset' },
+  { id: 'position',  label: 'Position',  description: 'Aim the moving lights' },
   { id: 'cuelistGo', label: 'Go',   description: 'Advance a cuelist' },
   { id: 'blackout',  label: 'Blackout',  description: 'Toggle blackout' },
   { id: 'flash',     label: 'Flash',     description: 'Bump all fixtures to full' },
@@ -82,6 +83,7 @@ function QrDisplay({ url }: { url: string }) {
 export default function SimplePageAdmin({ ws }: Props) {
   const config       = useShowStore((s) => s.simplePageConfig);
   const presets      = useShowStore((s) => s.presets);
+  const positions    = useShowStore((s) => s.positions);
   const cuelists     = useShowStore((s) => s.cuelists);
   const [editing, setEditing] = useState<string | null>(null);
 
@@ -268,6 +270,7 @@ export default function SimplePageAdmin({ ws }: Props) {
           <TileEditor
             tile={editingTile}
             presets={presets}
+            positions={positions}
             cuelists={cuelists}
             onChange={(changes) => updateTile(editingTile.id, changes)}
           />
@@ -299,11 +302,12 @@ export default function SimplePageAdmin({ ws }: Props) {
 interface TileEditorProps {
   tile: SimpleTile;
   presets: Record<string, { id: string; name: string }>;
+  positions: Record<string, { id: string; name: string }>;
   cuelists: Record<string, { id: string; name: string }>;
   onChange: (changes: Partial<SimpleTile>) => void;
 }
 
-function TileEditor({ tile, presets, cuelists, onChange }: TileEditorProps) {
+function TileEditor({ tile, presets, positions, cuelists, onChange }: TileEditorProps) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div style={{ fontWeight: 700, fontSize: 14, color: T.text }}>Edit button</div>
@@ -345,6 +349,23 @@ function TileEditor({ tile, presets, cuelists, onChange }: TileEditorProps) {
         </div>
       )}
 
+      {/* Position picker */}
+      {tile.type === 'position' && (
+        <div>
+          <Label as="label">Position</Label>
+          <Select
+            value={tile.positionId ?? ''}
+            onChange={(e) => onChange({ positionId: e.target.value })}
+            style={{ width: '100%', boxSizing: 'border-box' }}
+          >
+            <option value="">{Object.keys(positions).length ? 'Choose one' : 'None yet. Save one on Live'}</option>
+            {Object.values(positions).map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </Select>
+        </div>
+      )}
+
       {/* Cuelist picker */}
       {tile.type === 'cuelistGo' && (
         <div>
@@ -362,8 +383,8 @@ function TileEditor({ tile, presets, cuelists, onChange }: TileEditorProps) {
         </div>
       )}
 
-      {/* Transition override — only preset/scene tiles fade */}
-      {(tile.type === 'preset' || tile.type === 'scene') && (
+      {/* Transition override — only these tiles fade */}
+      {(tile.type === 'preset' || tile.type === 'position' || tile.type === 'scene') && (
         <div>
           <Label as="label">Transition</Label>
           <Select

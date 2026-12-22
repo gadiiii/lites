@@ -50,7 +50,41 @@
 .channels { flex: 1; min-width: 0; display: flex; gap: 8px; overflow-x: auto; }
 .channel { width: 50px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; }
 .channel span { font-stretch: 75%; white-space: nowrap; }
-.position { flex: 1; display: grid; place-items: center; }
+.position { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.aim {
+  min-height: 0; overflow: hidden; background-color: var(--surface2);
+  background-image: linear-gradient(var(--border2), var(--border2)), linear-gradient(var(--border2), var(--border2));
+  background-size: 1px 100%, 100% 1px; background-position: center; background-repeat: no-repeat;
+}
+.aim .cursor { background: var(--text); }
+.aim .cursor[data-fine] { width: 26px; height: 26px; margin: -13px 0 0 -13px; background: transparent; }
+.aim small { position: absolute; left: 10px; bottom: 7px; font-size: 13px; color: var(--muted); pointer-events: none; }
+.aimTools { display: flex; gap: 8px; flex-shrink: 0; }
+.aimTools button {
+  flex: 1; height: 44px; min-width: 0; padding: 0; border: 0; border-radius: 12px; cursor: pointer;
+  background: var(--surface2); color: var(--text); font: 600 15px var(--font);
+}
+.aimTools button[aria-pressed='true'] { background: var(--action); color: var(--onLight); }
+.positions { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
+.moveTime { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--muted); }
+.moveTime .segments { width: 190px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; max-height: 100px; overflow-y: auto; scrollbar-width: thin; }
+.chip { display: flex; min-width: 0; max-width: 100%; border-radius: 12px; background: var(--surface2); }
+.chip button, .addChip {
+  height: 46px; min-width: 0; border: 0; border-radius: 12px; cursor: pointer; background: transparent; color: var(--text);
+  font: 600 15px var(--font); white-space: nowrap;
+}
+.chip button:first-child { padding: 0 4px 0 14px; overflow: hidden; text-overflow: ellipsis; }
+.chip button:first-child:disabled { color: var(--dim); cursor: default; }
+.chip button:last-child { width: 44px; flex-shrink: 0; padding: 0; display: grid; place-items: center; color: var(--muted); }
+.chip[data-on] { background: var(--action); }
+.chip[data-on] button { color: var(--onLight); }
+.addChip { display: flex; align-items: center; gap: 8px; padding: 0 14px; border: 1px dashed var(--border2); color: var(--textSub); }
+.dock .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.dock .chip, .dock .addChip { flex-shrink: 0; }
+.dock .position { flex-direction: row; }
+.dock .aimTools { flex-direction: column; width: 72px; }
+.dock .moveTime .segments button { height: 32px; }
 .empty { flex: 1; display: grid; place-items: center; text-align: center; color: var(--muted); font-size: 15px; }
 .quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; flex-shrink: 0; }
 .quick button {
@@ -93,6 +127,13 @@
     top: 76px; bottom: 6px; padding: 10px 12px; gap: 8px; border-radius: 18px; overflow: hidden;
     display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto;
   }
+  .float .position { flex-direction: row; }
+  .float .aimTools { flex-direction: column; width: 72px; }
+  .float .positions { grid-column: 1 / -1; }
+  .float .moveTime { display: none; }
+  .float .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .float .chip, .float .addChip { flex-shrink: 0; }
+  .float .chip button, .float .addChip { height: 40px; }
   .float .head { flex-direction: row-reverse; }
   .float .name h2 { font-size: 18px; }
   .float .name p, .float .swatches { display: none; }
@@ -111,4 +152,5 @@
 @media (max-width: 639px) and (max-height: 720px) {
   .dock .swatches { display: none; }
   .dock .controls { height: 130px; }
+  .dock .moveTime { display: none; }
 }
