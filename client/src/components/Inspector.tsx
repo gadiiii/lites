@@ -125,7 +125,7 @@ export default function Inspector({ ws, docked }: Props) {
   const one = selected.length === 1 ? fixtures[first] : null;
   const title = one ? one.name : groupName ?? `${selected.length} lights`;
   const detail = one
-    ? `Channel ${one.address}–${one.address + (profile?.channelCount ?? 1) - 1}, ${profile?.name ?? one.profileId}`
+    ? `${(one.universe ?? 1) > 1 ? `Universe ${one.universe}, channel` : 'Channel'} ${one.address}–${one.address + (profile?.channelCount ?? 1) - 1}, ${profile?.name ?? one.profileId}`
     : selected.map((id) => fixtures[id].name).join(', ');
   const pct = `${Math.round((dimmer / 255) * 100)}%`;
   const colorNow = css3(hsvToRgb(hue, sat, 1));

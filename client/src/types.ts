@@ -19,6 +19,7 @@ export type {
   SimplePageConfig,
   OutputDriverType,
   OutputDriverConfig,
+  UniverseOutputs,
   MidiTargetType,
   MidiTarget,
   MidiMapping,

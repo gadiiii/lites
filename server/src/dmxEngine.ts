@@ -1,7 +1,10 @@
 /**
  * dmxEngine.ts
  *
- * Owns the DMX universe and drives a pluggable output driver at a fixed rate.
+ * Owns the DMX buffer and drives the output at a fixed rate.
+ *
+ * All universes live in one flat buffer, 512 channels each, so every layer
+ * below works the same however many there are. OutputRouter splits it up.
  *
  * Every frame is composed in layers, lowest priority first:
  *
@@ -20,10 +23,10 @@
  */
 
 import type { DMXOutput } from './output/DMXOutput.js';
-import { FixtureDef, FixtureParams, Profile } from '@lites/shared';
+import { DMX_CHANNELS, MAX_UNIVERSES, FixtureDef, FixtureParams, Profile } from '@lites/shared';
 
-const DMX_CHANNELS = 512;
-const ZERO_UNIVERSE = new Uint8Array(DMX_CHANNELS); // reused for shutdown frames
+const BUFFER_SIZE = DMX_CHANNELS * MAX_UNIVERSES;
+const ZERO_UNIVERSE = new Uint8Array(BUFFER_SIZE); // reused for shutdown frames
 
 type TickFn = (nowMs: number) => void;
 
@@ -31,9 +34,22 @@ function clamp255(v: number): number {
   return v <= 0 ? 0 : v >= 255 ? 255 : Math.round(v);
 }
 
+/**
+ * Buffer index of a fixture's channel, or -1 when it falls outside the
+ * fixture's universe: channels past 512 must never spill into the next one.
+ * This is the only place 1-indexed addresses become buffer positions.
+ */
+export function channelIndex(fixture: FixtureDef, offset: number): number {
+  const universe = fixture.universe ?? 1;
+  const channel = fixture.address - 1 + offset;
+  if (!Number.isInteger(universe) || universe < 1 || universe > MAX_UNIVERSES) return -1;
+  if (channel < 0 || channel >= DMX_CHANNELS) return -1;
+  return (universe - 1) * DMX_CHANNELS + channel;
+}
+
 export class DmxEngine {
-  /** Base layer: indices 0–511 map to channels 1–512 */
-  readonly universe = new Uint8Array(DMX_CHANNELS);
+  /** Base layer: indices 0–511 are universe 1, 512–1023 universe 2, and so on */
+  readonly universe = new Uint8Array(BUFFER_SIZE);
 
   private blackoutActive = false;
 
@@ -43,14 +59,14 @@ export class DmxEngine {
   /** Universe indices that carry light output (scaled by master, zeroed by blackout). */
   private intensityIndices: Uint16Array = new Uint16Array(0);
 
-  private output: DMXOutput;
+  private readonly output: DMXOutput;
   private tickTimer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
   private fps: number;
   private nextFrameAt = 0;
 
   /** The frame being composed / last frame sent. Pre-allocated: no per-tick garbage. */
-  private readonly frame = new Uint8Array(DMX_CHANNELS);
+  private readonly frame = new Uint8Array(BUFFER_SIZE);
   /** True only while overlay processors run — writeOverlay is ignored otherwise. */
   private composing = false;
 
@@ -75,17 +91,6 @@ export class DmxEngine {
   /** Open the current output driver */
   async openOutput(): Promise<void> {
     await this.output.open();
-  }
-
-  /**
-   * Hot-swap the output driver at runtime (e.g. switching from ENTTEC to Art-Net).
-   * Closes the current driver first, then opens the new one.
-   */
-  async switchOutput(newOutput: DMXOutput): Promise<void> {
-    this.output.close();
-    this.output = newOutput;
-    await this.output.open();
-    console.log('[DMX] Output driver switched.');
   }
 
   /**
@@ -121,7 +126,7 @@ export class DmxEngine {
 
   /** Register which absolute channel indices (0-based) carry intensity. */
   registerIntensityIndices(indices: number[]): void {
-    this.intensityIndices = Uint16Array.from(indices.filter((i) => i >= 0 && i < DMX_CHANNELS));
+    this.intensityIndices = Uint16Array.from(indices.filter((i) => i >= 0 && i < BUFFER_SIZE));
   }
 
   /** @deprecated alias kept for callers that predate intensity tracking */
@@ -139,15 +144,11 @@ export class DmxEngine {
 
   /** Write fixture params into the base layer */
   writeFixture(fixture: FixtureDef, profile: Profile, params: Partial<FixtureParams>): void {
-    const base = fixture.address - 1; // convert 1-indexed DMX address to 0-indexed
     const p = params as Record<string, number | undefined>;
     for (const paramName in profile.params) {
       const value = p[paramName];
       if (value === undefined) continue;
-      const channelIndex = base + profile.params[paramName];
-      if (channelIndex >= 0 && channelIndex < DMX_CHANNELS) {
-        this.universe[channelIndex] = clamp255(value);
-      }
+      this.writeRaw(channelIndex(fixture, profile.params[paramName]), value);
     }
   }
 
@@ -157,9 +158,9 @@ export class DmxEngine {
   }
 
   /** Write a single channel value directly to the base layer */
-  writeRaw(channelIndex: number, value: number): void {
-    if (channelIndex >= 0 && channelIndex < DMX_CHANNELS) {
-      this.universe[channelIndex] = clamp255(value);
+  writeRaw(index: number, value: number): void {
+    if (index >= 0 && index < BUFFER_SIZE) {
+      this.universe[index] = clamp255(value);
     }
   }
 
@@ -167,10 +168,10 @@ export class DmxEngine {
    * Write a frame-only value (effects, timelines). Only honoured while overlay
    * processors are running; returns the clamped value actually written.
    */
-  writeOverlay(channelIndex: number, value: number): number {
+  writeOverlay(index: number, value: number): number {
     const v = clamp255(value);
-    if (this.composing && channelIndex >= 0 && channelIndex < DMX_CHANNELS) {
-      this.frame[channelIndex] = v;
+    if (this.composing && index >= 0 && index < BUFFER_SIZE) {
+      this.frame[index] = v;
     }
     return v;
   }
@@ -221,7 +222,7 @@ export class DmxEngine {
   }
 
   /**
-   * Zero all 512 channels and send one frame synchronously.
+   * Zero every channel and send one frame synchronously.
    * Call this before closing the output so fixtures go dark on shutdown.
    */
   sendBlackout(): void {
@@ -229,8 +230,8 @@ export class DmxEngine {
     this.output.send(ZERO_UNIVERSE);
   }
 
-  close(): void {
+  async close(): Promise<void> {
     this.stopTick();
-    this.output.close(); // driver handles sending a final zero frame
+    await this.output.close(); // driver handles sending a final zero frame
   }
 }

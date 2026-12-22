@@ -63,6 +63,7 @@ const DEFAULT_SHOW: ShowState = {
   timelines: {},
   timelinePlayback: {}, // not persisted
   outputDriverConfig: DEFAULT_OUTPUT_DRIVER,
+  universeOutputs: {},
   oscConfig: DEFAULT_OSC_CONFIG,
   stageBackground: null,
 };
@@ -109,6 +110,7 @@ export class Persistence {
         midiMappings: parsed.midiMappings ?? [],
         timelines: parsed.timelines ?? {},
         outputDriverConfig: parsed.outputDriverConfig ?? DEFAULT_OUTPUT_DRIVER,
+        universeOutputs: parsed.universeOutputs ?? {},
         oscConfig: parsed.oscConfig ?? DEFAULT_OSC_CONFIG,
         stageBackground: parsed.stageBackground ?? null,
       };

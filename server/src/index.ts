@@ -41,7 +41,8 @@ import { OscServer } from './osc.js';
 import { WsServer } from './websocket.js';
 import { Auth } from './auth.js';
 import { searchFixtures, fetchFixture } from './oflProxy.js';
-import { createOutput } from './output/factory.js';
+import { OutputRouter } from './output/OutputRouter.js';
+import { usedUniverses } from '@lites/shared';
 
 // ── Port discovery ────────────────────────────────────────────────────────────
 
@@ -165,11 +166,12 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
   if (config.outputDriver !== 'enttec-usb' || !savedDriverCfg.driver) {
     driverCfg.driver = config.outputDriver;
   }
-  const output = createOutput(driverCfg);
+  const outputs = new OutputRouter(driverCfg, showState.universeOutputs, usedUniverses(showState.fixtures));
 
   // ── 4. Init DMX engine ───────────────────────────────────────────────────────
-  const engine = new DmxEngine(config.dmxFps, output);
-  await engine.openOutput();
+  const engine = new DmxEngine(config.dmxFps, outputs);
+  // A missing output is reported, not fatal: the UI is where it gets fixed
+  await engine.openOutput().catch(() => {});
 
   // ── 5. Init patch + hydrate universe ─────────────────────────────────────────
   const patch = new Patch(engine);
@@ -459,7 +461,7 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
   wsServer = new WsServer(
     httpServer, engine, patch, persistence,
     effectsEngine, fadeEngine, cuelistEngine, timelineEngine, midiEngine, oscServer,
-    showState, auth
+    showState, auth, outputs
   );
 
   // ── 13. Find free port + listen ───────────────────────────────────────────────
@@ -494,7 +496,7 @@ export async function startServer(overrides?: { port?: number; serialPort?: stri
   let shutdown!: () => Promise<void>;
   shutdown = async (): Promise<void> => {
     console.log('[Boot] Shutting down…');
-    engine.close();
+    await engine.close();
     midiEngine.close();
     await oscServer.stop();
     await persistence.flush();

@@ -28,7 +28,8 @@ import {
   FixtureParams,
   Group,
   MidiMapping,
-  OutputDriverConfig,
+  MAX_UNIVERSES,
+  OutputDriverUpdateMsg,
   OscConfig,
   PatchUpdateMsg,
   PresetsUpdateMsg,
@@ -50,13 +51,16 @@ import { MidiEngine } from './midi.js';
 import { OscServer } from './osc.js';
 import { Auth } from './auth.js';
 import { UndoManager } from './undo.js';
-import { createOutput } from './output/factory.js';
+import type { OutputRouter } from './output/OutputRouter.js';
+import { config } from './config.js';
 
 // ── Zod validation schemas ────────────────────────────────────────────────────
 
 const FixtureParamsPartialSchema = z.record(z.number().min(0).max(255));
 const FollowModeSchema = z.enum(['manual', 'follow', 'auto']);
 const OutputDriverTypeSchema = z.enum(['enttec-usb', 'artnet', 'sacn', 'null']);
+const OutputDriverConfigSchema = z.object({ driver: OutputDriverTypeSchema, serialPort: z.string().optional(), artnetIp: z.string().optional(), artnetUniverse: z.number().int().min(0).max(32767).optional(), sacnUniverse: z.number().int().min(1).max(63999).optional() });
+const UniverseSchema = z.number().int().min(1).max(MAX_UNIVERSES);
 const MidiTargetTypeSchema = z.enum(['fixtureParam', 'preset', 'blackout', 'cueGo', 'masterDimmer']);
 
 const MidiTargetSchema = z.object({
@@ -101,8 +105,8 @@ const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('setMasterDimmer'), value: z.number().min(0).max(255) }),
 
   // Patch CRUD
-  z.object({ type: z.literal('addFixture'), name: z.string().min(1), address: z.number().int().min(1).max(512), profileId: z.string().min(1) }),
-  z.object({ type: z.literal('updateFixture'), fixtureId: z.string().min(1), changes: z.object({ name: z.string().min(1).optional(), address: z.number().int().min(1).max(512).optional(), profileId: z.string().min(1).optional() }) }),
+  z.object({ type: z.literal('addFixture'), name: z.string().min(1), address: z.number().int().min(1).max(512), universe: UniverseSchema.optional(), profileId: z.string().min(1) }),
+  z.object({ type: z.literal('updateFixture'), fixtureId: z.string().min(1), changes: z.object({ name: z.string().min(1).optional(), address: z.number().int().min(1).max(512).optional(), universe: UniverseSchema.optional(), profileId: z.string().min(1).optional() }) }),
   z.object({ type: z.literal('deleteFixture'), fixtureId: z.string().min(1) }),
   z.object({ type: z.literal('addProfile'), name: z.string().min(1), channelCount: z.number().int().min(1).max(512), params: z.record(z.number().int().min(0).max(511)) }),
   z.object({ type: z.literal('updateProfile'), profileId: z.string().min(1), changes: z.object({ name: z.string().min(1).optional(), channelCount: z.number().int().min(1).max(512).optional(), params: z.record(z.number().int().min(0).max(511)).optional() }) }),
@@ -148,7 +152,8 @@ const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('updateSimplePage'), config: z.object({ title: z.string(), columns: z.union([z.literal(2), z.literal(3), z.literal(4)]), tiles: z.array(z.object({ id: z.string(), type: z.enum(['preset', 'cuelistGo', 'blackout', 'flash', 'scene']), label: z.string(), color: z.string().optional(), order: z.number(), presetId: z.string().optional(), cuelistId: z.string().optional(), fixtureIds: z.array(z.string()).optional(), sceneValues: z.record(z.record(z.number())).optional(), fadeMs: z.number().min(0).max(60000).optional() })), defaultFadeMs: z.number().min(0).max(60000).optional() }) }),
 
   // Output driver
-  z.object({ type: z.literal('setOutputDriver'), config: z.object({ driver: OutputDriverTypeSchema, serialPort: z.string().optional(), artnetIp: z.string().optional(), artnetUniverse: z.number().int().min(0).max(32767).optional(), sacnUniverse: z.number().int().min(1).max(63999).optional() }) }),
+  z.object({ type: z.literal('setOutputDriver'), config: OutputDriverConfigSchema }),
+  z.object({ type: z.literal('setUniverseOutput'), universe: UniverseSchema, config: OutputDriverConfigSchema.nullable() }),
   z.object({ type: z.literal('getOutputDriver') }),
 
   // MIDI
@@ -211,6 +216,7 @@ export class WsServer {
   private midiEngine: MidiEngine;
   private oscServer: OscServer;
   private auth: Auth;
+  private outputs: OutputRouter;
 
   private showState: ShowState;
   private clientRoles = new WeakMap<WebSocket, 'admin' | 'simple'>();
@@ -233,8 +239,10 @@ export class WsServer {
     midiEngine: MidiEngine,
     oscServer: OscServer,
     initialState: ShowState,
-    auth: Auth
+    auth: Auth,
+    outputs: OutputRouter
   ) {
+    this.outputs = outputs;
     this.engine = engine;
     this.patch = patch;
     this.persistence = persistence;
@@ -605,12 +613,12 @@ export class WsServer {
         // Check for address conflicts (warn but don't block)
         const profile = this.patch.getProfile(msg.profileId);
         if (!profile) { this.sendError(ws, 'NOT_FOUND', 'Profile not found'); break; }
-        const conflicts = this.patch.checkAddressConflict(msg.address, profile.channelCount);
+        const conflicts = this.patch.checkAddressConflict(msg.address, profile.channelCount, undefined, msg.universe);
         if (conflicts.length > 0) {
           const names = conflicts.map((c) => `${c.fixtureName} (ch ${c.start}–${c.end})`).join(', ');
           this.sendError(ws, 'ADDRESS_CONFLICT', `Address overlaps: ${names}`);
         }
-        const fixture = this.patch.addFixture(msg.name, msg.address, msg.profileId);
+        const fixture = this.patch.addFixture(msg.name, msg.address, msg.profileId, msg.universe);
         if (!fixture) { this.sendError(ws, 'NOT_FOUND', 'Profile not found'); break; }
         const count = Object.keys(this.patch.getFixtures()).length;
         const col = (count - 1) % 5;
@@ -625,12 +633,15 @@ export class WsServer {
         break;
       }
       case 'updateFixture': {
-        if (msg.changes.address !== undefined || msg.changes.profileId !== undefined) {
+        if (msg.changes.address !== undefined || msg.changes.universe !== undefined || msg.changes.profileId !== undefined) {
           const fixture = this.patch.getFixture(msg.fixtureId);
           const profileId = msg.changes.profileId ?? fixture?.profileId ?? '';
           const profile = this.patch.getProfile(profileId);
-          if (profile && msg.changes.address !== undefined) {
-            const conflicts = this.patch.checkAddressConflict(msg.changes.address, profile.channelCount, msg.fixtureId);
+          if (profile && fixture) {
+            const conflicts = this.patch.checkAddressConflict(
+              msg.changes.address ?? fixture.address, profile.channelCount, msg.fixtureId,
+              msg.changes.universe ?? fixture.universe,
+            );
             if (conflicts.length > 0) {
               const names = conflicts.map((c) => `${c.fixtureName} (ch ${c.start}–${c.end})`).join(', ');
               this.sendError(ws, 'ADDRESS_CONFLICT', `Address overlaps: ${names}`);
@@ -845,10 +856,16 @@ export class WsServer {
 
       // ── Output driver ──────────────────────────────────────────────────────
       case 'setOutputDriver':
-        this.handleSetOutputDriver(msg.config as OutputDriverConfig);
+        await this.applyOutputs({ outputDriverConfig: msg.config }, () => this.outputs.setMain(msg.config));
         break;
+      case 'setUniverseOutput': {
+        const next = { ...this.showState.universeOutputs };
+        if (msg.config) next[msg.universe] = msg.config; else delete next[msg.universe];
+        await this.applyOutputs({ universeOutputs: next }, () => this.outputs.setOverride(msg.universe, msg.config));
+        break;
+      }
       case 'getOutputDriver':
-        this.sendToClient(ws, { type: 'outputDriverUpdate', config: this.showState.outputDriverConfig, driverStatus: 'connected' });
+        this.sendToClient(ws, this.outputMsg('connected'));
         break;
 
       // ── MIDI ───────────────────────────────────────────────────────────────
@@ -1044,17 +1061,33 @@ export class WsServer {
     this.broadcast({ type: 'dmxUpdate', fixtures, blackout: active, masterDimmer: this.engine.getMasterDimmer() } as DmxUpdateMsg);
   }
 
-  private async handleSetOutputDriver(cfg: OutputDriverConfig): Promise<void> {
+  private outputMsg(driverStatus: 'connected' | 'error'): OutputDriverUpdateMsg {
+    return {
+      type: 'outputDriverUpdate',
+      config: this.showState.outputDriverConfig,
+      universeOutputs: this.showState.universeOutputs ?? {},
+      driverStatus,
+    };
+  }
+
+  /** Save an output change, apply it, and tell everyone whether it opened. */
+  private async applyOutputs(
+    changes: Partial<Pick<ShowState, 'outputDriverConfig' | 'universeOutputs'>>,
+    apply: () => Promise<void>,
+  ): Promise<void> {
+    this.showState = { ...this.showState, ...changes };
+    this.persistence.scheduleSave(this.showState);
     try {
-      const newOutput = createOutput(cfg);
-      await this.engine.switchOutput(newOutput);
-      this.showState = { ...this.showState, outputDriverConfig: cfg };
-      this.persistence.scheduleSave(this.showState);
-      this.broadcast({ type: 'outputDriverUpdate', config: cfg, driverStatus: 'connected' });
-    } catch (e) {
-      console.error('[WS] Output driver switch failed:', e);
-      this.broadcast({ type: 'outputDriverUpdate', config: cfg, driverStatus: 'error' });
+      await apply();
+      this.broadcast(this.outputMsg('connected'));
+    } catch {
+      this.broadcast(this.outputMsg('error')); // the router already logged why
     }
+  }
+
+  /** Start or stop universes as fixtures move between them. */
+  private followPatchedUniverses(): void {
+    this.outputs.setUniverses(this.patch.getUniverses()).catch(() => this.broadcast(this.outputMsg('error')));
   }
 
   // ── Undo ──────────────────────────────────────────────────────────────────
@@ -1091,10 +1124,14 @@ export class WsServer {
       effectTemplates: [],
       cuelistPlayback: {},
       timelinePlayback: {},
+      // Where the DMX goes belongs to the venue, not to the edit being undone
+      outputDriverConfig: this.showState.outputDriverConfig,
+      universeOutputs: this.showState.universeOutputs,
       schemaVersion: 2,
     };
     this.showState = newState;
     this.patch.init(newState);
+    this.followPatchedUniverses();
     this.effectsEngine.init(newState.effectInstances ?? []);
     this.cuelistEngine.init(newState.cuelists ?? {});
     this.timelineEngine.init(newState.timelines ?? {});
@@ -1120,7 +1157,10 @@ export class WsServer {
     this.cuelistEngine.init(newState.cuelists ?? {});
     this.timelineEngine.init(newState.timelines ?? {});
     this.midiEngine.setMappings(newState.midiMappings ?? []);
-    this.persistence.scheduleSave(newState);
+    // OUTPUT_DRIVER in the environment beats whatever main output the file names
+    const main = config.outputDriver === 'enttec-usb' ? newState.outputDriverConfig : null;
+    await this.applyOutputs({}, () =>
+      this.outputs.configure(main, newState.universeOutputs ?? {}, this.patch.getUniverses()));
   }
 
   // ── State sync helpers ────────────────────────────────────────────────────
@@ -1161,6 +1201,7 @@ export class WsServer {
   }
 
   private broadcastPatchUpdate(): void {
+    this.followPatchedUniverses();
     const msg: PatchUpdateMsg = {
       type: 'patchUpdate',
       profiles: this.patch.getProfiles(),

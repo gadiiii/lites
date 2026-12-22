@@ -7,6 +7,7 @@ import type { Group, Profile, FixtureDef } from '../types.js';
 import OflSearchModal from './OflSearchModal.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
 import { useViewportClass } from '../useViewport.js';
+import { DMX_CHANNELS, MAX_UNIVERSES } from '@lites/shared';
 
 interface Props { ws: ReturnType<typeof useWebSocket>; }
 
@@ -14,10 +15,11 @@ interface Props { ws: ReturnType<typeof useWebSocket>; }
 function getOccupiedRanges(
   fixtures: Record<string, FixtureDef>,
   profiles: Record<string, Profile>,
+  universe: number,
   excludeId?: string
 ): Array<{ start: number; end: number; name: string }> {
   return Object.values(fixtures)
-    .filter((f) => f.id !== excludeId)
+    .filter((f) => f.id !== excludeId && (f.universe ?? 1) === universe)
     .map((f) => {
       const p = profiles[f.profileId];
       const ch = p?.channelCount ?? 1;
@@ -44,16 +46,18 @@ function FixtureForm({
   profiles: Record<string, Profile>;
   fixtures: Record<string, FixtureDef>;
   editFixture?: FixtureDef;
-  onSave: (name: string, address: number, profileId: string) => void;
+  onSave: (name: string, address: number, profileId: string, universe: number) => void;
   onCancel: () => void;
 }) {
   const [name, setName] = useState(editFixture?.name ?? '');
   const [address, setAddress] = useState(editFixture?.address ?? 1);
+  const [universe, setUniverse] = useState(editFixture?.universe ?? 1);
   const [profileId, setProfileId] = useState(editFixture?.profileId ?? Object.keys(profiles)[0] ?? '');
 
   const profile = profiles[profileId];
-  const ranges = getOccupiedRanges(fixtures, profiles, editFixture?.id);
+  const ranges = getOccupiedRanges(fixtures, profiles, universe, editFixture?.id);
   const overlap = profile ? hasOverlap(address, profile.channelCount, ranges) : false;
+  const tooHigh = profile ? address + profile.channelCount - 1 > DMX_CHANNELS : false;
 
   return (
     <div style={{ background: T.surface2, borderRadius: T.radius, padding: 16, marginBottom: 12 }}>
@@ -68,9 +72,20 @@ function FixtureForm({
           />
         </div>
         <div style={{ width: 90 }}>
+          <Label as="span">Universe</Label>
+          <Select
+            aria-label="Universe"
+            style={{ width: '100%', boxSizing: 'border-box' }}
+            value={universe}
+            onChange={(e) => setUniverse(Number(e.target.value))}
+          >
+            {Array.from({ length: MAX_UNIVERSES }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
+          </Select>
+        </div>
+        <div style={{ width: 90 }}>
           <Label as="span">DMX Address</Label>
           <Input
-            hasError={overlap}
+            hasError={overlap || tooHigh}
             style={{ width: '100%', boxSizing: 'border-box' }}
             type="number"
             min={1}
@@ -97,6 +112,11 @@ function FixtureForm({
           ⚠ Address range overlaps another fixture
         </div>
       )}
+      {tooHigh && (
+        <div style={{ color: T.danger, fontSize: 13, marginTop: 6 }}>
+          This fixture needs {profile.channelCount} channels, so its address can be {DMX_CHANNELS - profile.channelCount + 1} at most
+        </div>
+      )}
       {profile && (
         <div style={{ color: T.dim, fontSize: 13, fontFamily: T.font, marginTop: 6 }}>
           Channels {address}–{address + profile.channelCount - 1}
@@ -106,7 +126,7 @@ function FixtureForm({
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
         <Btn
           variant="primary"
-          onClick={() => { if (name && profileId && !overlap) onSave(name, address, profileId); }}
+          onClick={() => { if (name && profileId && !overlap && !tooHigh) onSave(name, address, profileId, universe); }}
         >
           {editFixture ? 'Save Changes' : 'Add fixture'}
         </Btn>
@@ -205,20 +225,21 @@ export default function PatchPage({ ws }: Props) {
   const [rightTab, setRightTab] = useState<'fixtures' | 'groups'>('fixtures');
 
   const sortedFixtures = useMemo(
-    () => Object.values(fixtures).sort((a, b) => a.address - b.address),
+    () => Object.values(fixtures).sort((a, b) => (a.universe ?? 1) - (b.universe ?? 1) || a.address - b.address),
     [fixtures]
   );
 
-  const handleAddFixture = (name: string, address: number, profileId: string) => {
-    ws.send({ type: 'addFixture', name, address, profileId });
+  const handleAddFixture = (name: string, address: number, profileId: string, universe: number) => {
+    ws.send({ type: 'addFixture', name, address, universe, profileId });
     setShowAddFixture(false);
   };
 
-  const handleUpdateFixture = (fixtureId: string, name: string, address: number, profileId: string) => {
+  const handleUpdateFixture = (fixtureId: string, name: string, address: number, profileId: string, universe: number) => {
     const f = fixtures[fixtureId];
     const changes: Record<string, unknown> = {};
     if (name !== f.name) changes.name = name;
     if (address !== f.address) changes.address = address;
+    if (universe !== (f.universe ?? 1)) changes.universe = universe;
     if (profileId !== f.profileId) changes.profileId = profileId;
     if (Object.keys(changes).length > 0) {
       ws.send({ type: 'updateFixture', fixtureId, changes });
@@ -400,7 +421,7 @@ export default function PatchPage({ ws }: Props) {
                             profiles={profiles}
                             fixtures={fixtures}
                             editFixture={f}
-                            onSave={(name, address, profileId) => handleUpdateFixture(f.id, name, address, profileId)}
+                            onSave={(name, address, profileId, universe) => handleUpdateFixture(f.id, name, address, profileId, universe)}
                             onCancel={() => setEditFixtureId(null)}
                           />
                         </td>
@@ -411,7 +432,7 @@ export default function PatchPage({ ws }: Props) {
                   return (
                     <tr key={f.id} style={{ background: T.bg }}>
                       <td style={{ ...cell, fontFamily: T.font, color: T.text, fontSize: 14 }}>
-                        {f.address}
+                        {(f.universe ?? 1) > 1 && <span style={{ color: T.muted }}>U{f.universe} </span>}{f.address}
                       </td>
                       <td style={{ ...cell, fontWeight: 500 }}>{f.name}</td>
                       <td style={{ ...cell, color: T.muted, fontSize: 14 }}>
@@ -461,7 +482,7 @@ function GroupsPanel({ groups, fixtures, ws }: {
   const [editGroupId, setEditGroupId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const sortedGroups = Object.values(groups).sort((a, b) => a.name.localeCompare(b.name));
-  const fixtureList = Object.values(fixtures).sort((a, b) => a.address - b.address);
+  const fixtureList = Object.values(fixtures).sort((a, b) => (a.universe ?? 1) - (b.universe ?? 1) || a.address - b.address);
 
   return (
     <div style={{ flex: 1, overflowY: 'auto', padding: 12 }}>

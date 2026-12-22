@@ -4,6 +4,10 @@ import type { DMXOutput } from './DMXOutput.js';
 
 const SACN_PORT = 5568;
 
+// One ID for the whole app: receivers use it to tell sources apart, and all
+// our universes (and reopened outputs) are the same source.
+const CID = Buffer.from(randomUUID().replace(/-/g, ''), 'hex');
+
 // E.131 / sACN multicast group: 239.255.<universe_hi>.<universe_lo>
 function multicastGroup(universe: number): string {
   return `239.255.${(universe >> 8) & 0xff}.${universe & 0xff}`;
@@ -44,9 +48,8 @@ export class sACNOutput implements DMXOutput {
     p[16] = 0x72; p[17] = 0x6e;
     // Vector at [18]: VECTOR_ROOT_E131_DATA = 4
     p[18] = 0x00; p[19] = 0x00; p[20] = 0x00; p[21] = 0x04;
-    // CID at [22-37]: random 16-byte UUID
-    const cid = Buffer.from(randomUUID().replace(/-/g, ''), 'hex');
-    cid.copy(p, 22);
+    // CID at [22-37]
+    CID.copy(p, 22);
 
     // ── Framing PDU ───────────────────────────────────────────────────────────
     // Flags+Length at [38]: length = 638-38 = 600 = 0x0258, flags=0x7 → 0x7258
@@ -103,9 +106,14 @@ export class sACNOutput implements DMXOutput {
     this.socket.send(this.packet, 0, 638, SACN_PORT, group);
   }
 
-  close(): void {
+  close(): Promise<void> {
+    const socket = this.socket;
     this.send(new Uint8Array(512)); // zero frame
-    this.socket?.close();
     this.socket = null;
+    if (!socket) return Promise.resolve();
+    // Closing right after send() drops the packet, which left fixtures lit
+    return new Promise((resolve) => {
+      setTimeout(() => socket.close(() => resolve()), 50);
+    });
   }
 }

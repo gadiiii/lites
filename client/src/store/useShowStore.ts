@@ -19,6 +19,7 @@ import type {
   MidiMapping,
   OscConfig,
   OutputDriverConfig,
+  UniverseOutputs,
   Preset,
   Profile,
   ShowState,
@@ -63,6 +64,7 @@ interface ShowStore {
   midiLearnMappingId: string | null;
   oscConfig: OscConfig;
   outputDriverConfig: OutputDriverConfig;
+  universeOutputs: UniverseOutputs;
   outputDriverStatus: 'connected' | 'error' | 'disconnected';
   timelines: Record<string, Timeline>;
   timelinePlayback: Record<string, TimelinePlayback>;
@@ -120,7 +122,7 @@ interface ShowStore {
   applyOscConfigUpdate: (config: OscConfig) => void;
 
   /** Output driver config changed */
-  applyOutputDriverUpdate: (config: OutputDriverConfig, status: 'connected' | 'error' | 'disconnected') => void;
+  applyOutputDriverUpdate: (config: OutputDriverConfig, universeOutputs: UniverseOutputs, status: 'connected' | 'error' | 'disconnected') => void;
 
   /** Timelines and playback changed */
   applyTimelinesUpdate: (timelines: Record<string, Timeline>, playback: Record<string, TimelinePlayback>) => void;
@@ -179,6 +181,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
   midiLearnMappingId: null,
   oscConfig: { enabled: false, port: 8000 },
   outputDriverConfig: { driver: 'enttec-usb' },
+  universeOutputs: {},
   outputDriverStatus: 'disconnected',
   timelines: {},
   timelinePlayback: {},
@@ -208,6 +211,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
       midiMappings: state.midiMappings ?? [],
       oscConfig: state.oscConfig ?? { enabled: false, port: 8000 },
       outputDriverConfig: state.outputDriverConfig ?? { driver: 'enttec-usb' },
+      universeOutputs: state.universeOutputs ?? {},
       timelines: state.timelines ?? {},
       timelinePlayback: state.timelinePlayback ?? {},
       stageBackground: state.stageBackground ?? null,
@@ -249,7 +253,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
 
   applyOscConfigUpdate: (oscConfig) => set({ oscConfig }),
 
-  applyOutputDriverUpdate: (outputDriverConfig, outputDriverStatus) => set({ outputDriverConfig, outputDriverStatus }),
+  applyOutputDriverUpdate: (outputDriverConfig, universeOutputs, outputDriverStatus) => set({ outputDriverConfig, universeOutputs, outputDriverStatus }),
 
   applyTimelinesUpdate: (timelines, timelinePlayback) => set({ timelines, timelinePlayback }),
 

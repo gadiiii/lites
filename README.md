@@ -116,6 +116,20 @@ SERIAL_PORT=COM3
 
 ---
 
+## Multiple Universes
+
+Each fixture has a universe (1–16, default 1), set in **Settings → Patch**. Only universes that have fixtures are sent, plus universe 1.
+
+Where they go is set in **Settings → Connections → DMX output**:
+
+- **Art-Net or sACN** carries every universe, numbered in order from the first one. With Art-Net starting at 0, universe 1 goes out as 0 and universe 2 as 1.
+- **ENTTEC USB Pro** carries universe 1 only.
+- Any universe can have its own output instead, such as USB for universe 1 and Art-Net for universe 2. These choices appear once a second universe has a fixture.
+
+If two universes would go to the same place, only the first is sent and the other shows why.
+
+---
+
 ## Environment Variables
 
 | Variable | Default | Description |

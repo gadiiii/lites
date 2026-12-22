@@ -9,14 +9,12 @@
  * live control and preset scoping.
  *
  * Address arithmetic:
- *   universe index (0-based) = fixture.address - 1 + profile.params[paramName]
- *
- * This -1 conversion happens ONLY here, nowhere else in the codebase.
+ *   handled by channelIndex() in dmxEngine.ts, which also knows the universe.
  */
 
 import { randomUUID } from 'crypto';
-import { FixtureDef, FixtureParams, Group, Profile, ShowState } from '@lites/shared';
-import { DmxEngine } from './dmxEngine.js';
+import { usedUniverses, FixtureDef, FixtureParams, Group, Profile, ShowState } from '@lites/shared';
+import { DmxEngine, channelIndex } from './dmxEngine.js';
 
 /** Map key separator — param names can't contain NUL */
 const SEP = '\u0000';
@@ -90,17 +88,21 @@ export class Patch {
   getFixtureParams(): Record<string, FixtureParams> { return this.fixtureParams; }
   getGroups(): Record<string, Group> { return this.groups; }
   getProfile(profileId: string): Profile | undefined { return this.profiles[profileId]; }
+  /** Universes that have fixtures (always includes 1). */
+  getUniverses(): number[] { return usedUniverses(this.fixtures); }
   getFixture(fixtureId: string): FixtureDef | undefined { return this.fixtures[fixtureId]; }
 
   /**
-   * Check if a proposed address range conflicts with any existing fixture.
+   * Check if a proposed address range conflicts with any existing fixture
+   * in the same universe.
    * Returns an array of conflicting fixtures (empty = no conflict).
    * Optionally pass `excludeFixtureId` to ignore the fixture being updated.
    */
   checkAddressConflict(
     address: number,
     channelCount: number,
-    excludeFixtureId?: string
+    excludeFixtureId?: string,
+    universe = 1
   ): AddressConflict[] {
     const start = address;
     const end = address + channelCount - 1;
@@ -108,6 +110,7 @@ export class Patch {
 
     for (const fixture of Object.values(this.fixtures)) {
       if (fixture.id === excludeFixtureId) continue;
+      if ((fixture.universe ?? 1) !== universe) continue;
       const profile = this.profiles[fixture.profileId];
       if (!profile) continue;
       const fStart = fixture.address;
@@ -162,7 +165,7 @@ export class Patch {
     if (!profile) return;
     const offset = profile.params[paramName];
     if (offset === undefined) return;
-    const written = this.engine.writeOverlay(fixture.address - 1 + offset, value);
+    const written = this.engine.writeOverlay(channelIndex(fixture, offset), value);
     const key = fixtureId + SEP + paramName;
     this.overlayCur.set(key, written);
     if (this.overlayPrev.get(key) !== written) this.markDirty(fixtureId, paramName, written);
@@ -226,12 +229,12 @@ export class Patch {
 
   // ── CRUD: Fixtures ─────────────────────────────────────────────────────────
 
-  addFixture(name: string, address: number, profileId: string): FixtureDef | null {
+  addFixture(name: string, address: number, profileId: string, universe = 1): FixtureDef | null {
     const profile = this.profiles[profileId];
     if (!profile) return null;
 
     const id = randomUUID().slice(0, 8);
-    const fixture: FixtureDef = { id, name, address, profileId };
+    const fixture: FixtureDef = { id, name, address, universe, profileId };
     this.fixtures[id] = fixture;
 
     this.fixtureParams[id] = this.defaultParams(profile);
@@ -239,7 +242,7 @@ export class Patch {
     return fixture;
   }
 
-  updateFixture(fixtureId: string, changes: { name?: string; address?: number; profileId?: string }): FixtureDef | null {
+  updateFixture(fixtureId: string, changes: { name?: string; address?: number; universe?: number; profileId?: string }): FixtureDef | null {
     const fixture = this.fixtures[fixtureId];
     if (!fixture) return null;
 
@@ -248,7 +251,7 @@ export class Patch {
       if (!newProfile) return null;
       this.clearFixtureFromUniverse(fixture);
       this.fixtureParams[fixtureId] = this.defaultParams(newProfile);
-    } else if (changes.address !== undefined) {
+    } else if (changes.address !== undefined || changes.universe !== undefined) {
       this.clearFixtureFromUniverse(fixture);
     }
 
@@ -350,9 +353,8 @@ export class Patch {
   private clearFixtureFromUniverse(fixture: FixtureDef): void {
     const profile = this.profiles[fixture.profileId];
     if (!profile) return;
-    const base = fixture.address - 1;
     for (let i = 0; i < profile.channelCount; i++) {
-      this.engine.writeRaw(base + i, 0);
+      this.engine.writeRaw(channelIndex(fixture, i), 0);
     }
   }
 
@@ -366,15 +368,14 @@ export class Patch {
     for (const fixture of Object.values(this.fixtures)) {
       const profile = this.profiles[fixture.profileId];
       if (!profile) continue;
-      const base = fixture.address - 1;
       const dimmerOffset = profile.params['dimmer'];
       if (dimmerOffset !== undefined) {
-        indices.push(base + dimmerOffset);
+        indices.push(channelIndex(fixture, dimmerOffset));
         continue;
       }
       for (const name of EMITTER_PARAMS) {
         const off = profile.params[name];
-        if (off !== undefined) indices.push(base + off);
+        if (off !== undefined) indices.push(channelIndex(fixture, off));
       }
     }
     this.engine.registerIntensityIndices(indices);

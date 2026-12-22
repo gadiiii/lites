@@ -129,7 +129,7 @@ export function useWebSocket() {
         applyOscConfigUpdate(msg.config);
         break;
       case 'outputDriverUpdate':
-        applyOutputDriverUpdate(msg.config, msg.driverStatus as 'connected' | 'error' | 'disconnected');
+        applyOutputDriverUpdate(msg.config, msg.universeOutputs, msg.driverStatus as 'connected' | 'error' | 'disconnected');
         break;
       case 'timelinesUpdate':
         applyTimelinesUpdate(msg.timelines, msg.playback);

@@ -16,6 +16,8 @@ export interface FixtureDef {
   name: string;
   /** DMX start address, 1-indexed (1–512) */
   address: number;
+  /** DMX universe, 1-indexed (1–MAX_UNIVERSES). Missing = 1, as in older shows. */
+  universe?: number;
   profileId: string;
 }
 
@@ -194,6 +196,85 @@ export interface OutputDriverConfig {
   sacnUniverse?: number;
 }
 
+export const DMX_CHANNELS = 512;
+export const MAX_UNIVERSES = 16;
+
+/** Universes with their own output, keyed by universe number. The rest follow the main output. */
+export type UniverseOutputs = Record<string, OutputDriverConfig>;
+
+export interface UniverseRoute {
+  universe: number;
+  /** Where it goes, or null when it isn't sent anywhere (see problem). */
+  config: OutputDriverConfig | null;
+  /** True when this universe has its own output instead of following the main one. */
+  custom: boolean;
+  problem?: string;
+}
+
+/** The universes that have fixtures, in order. Universe 1 is always included. */
+export function usedUniverses(fixtures: Record<string, FixtureDef>): number[] {
+  const used = new Set([1]);
+  for (const f of Object.values(fixtures)) {
+    const u = f.universe ?? 1;
+    if (Number.isInteger(u) && u >= 1 && u <= MAX_UNIVERSES) used.add(u);
+  }
+  return [...used].sort((a, b) => a - b);
+}
+
+function followMain(main: OutputDriverConfig, universe: number): OutputDriverConfig | string {
+  switch (main.driver) {
+    case 'artnet': {
+      const n = (main.artnetUniverse ?? 0) + universe - 1;
+      return n > 32767 ? 'Art-Net universe numbers stop at 32767' : { ...main, artnetUniverse: n };
+    }
+    case 'sacn': {
+      const n = (main.sacnUniverse ?? 1) + universe - 1;
+      return n > 63999 ? 'sACN universe numbers stop at 63999' : { ...main, sacnUniverse: n };
+    }
+    case 'enttec-usb':
+      return universe === 1 ? main : 'The USB Pro only carries universe 1. Choose an output for this one.';
+    default:
+      return main;
+  }
+}
+
+function destination(c: OutputDriverConfig): string | null {
+  switch (c.driver) {
+    case 'artnet': return `artnet ${c.artnetIp ?? ''} ${c.artnetUniverse ?? 0}`;
+    case 'sacn': return `sacn ${c.sacnUniverse ?? 1}`;
+    case 'enttec-usb': return `usb ${c.serialPort ?? ''}`;
+    default: return null;
+  }
+}
+
+/**
+ * Decide where each universe is sent. Network outputs number universes in
+ * order from the main output's start number; two universes never share a
+ * destination, because the fixtures there would flicker between them.
+ */
+export function resolveUniverseRoutes(
+  main: OutputDriverConfig,
+  overrides: UniverseOutputs,
+  universes: number[],
+): UniverseRoute[] {
+  const taken = new Map<string, number>();
+  return universes.map((universe) => {
+    const own = overrides[universe];
+    const custom = !!own;
+    const target = own ?? followMain(main, universe);
+    if (typeof target === 'string') return { universe, config: null, custom, problem: target };
+    const dest = destination(target);
+    if (dest) {
+      const other = taken.get(dest);
+      if (other !== undefined) {
+        return { universe, config: null, custom, problem: `Universe ${other} already goes to this output` };
+      }
+      taken.set(dest, universe);
+    }
+    return { universe, config: target, custom };
+  });
+}
+
 // ── MIDI ──────────────────────────────────────────────────────────────────────
 
 export type MidiTargetType = 'fixtureParam' | 'preset' | 'blackout' | 'cueGo' | 'masterDimmer';
@@ -278,6 +359,7 @@ export interface ShowState {
   timelinePlayback: Record<string, TimelinePlayback>;
   /** Output driver config (persisted) */
   outputDriverConfig: OutputDriverConfig;
+  universeOutputs?: UniverseOutputs;
   /** OSC input config (persisted) */
   oscConfig: OscConfig;
   /** Stage-plot background image (persisted) */
@@ -347,13 +429,14 @@ export interface AddFixtureMsg {
   type: 'addFixture';
   name: string;
   address: number;
+  universe?: number;
   profileId: string;
 }
 
 export interface UpdateFixtureMsg {
   type: 'updateFixture';
   fixtureId: string;
-  changes: { name?: string; address?: number; profileId?: string };
+  changes: { name?: string; address?: number; universe?: number; profileId?: string };
 }
 
 export interface DeleteFixtureMsg {
@@ -569,6 +652,13 @@ export interface SetOutputDriverMsg {
   config: OutputDriverConfig;
 }
 
+/** Give one universe its own output; null makes it follow the main output again. */
+export interface SetUniverseOutputMsg {
+  type: 'setUniverseOutput';
+  universe: number;
+  config: OutputDriverConfig | null;
+}
+
 export interface GetOutputDriverMsg {
   type: 'getOutputDriver';
 }
@@ -738,6 +828,7 @@ export type ClientMessage =
   | FlashMsg
   | UpdateSimplePageMsg
   | SetOutputDriverMsg
+  | SetUniverseOutputMsg
   | GetOutputDriverMsg
   | ListMidiPortsMsg
   | SetMidiPortMsg
@@ -829,6 +920,7 @@ export interface GroupsUpdateMsg {
 export interface OutputDriverUpdateMsg {
   type: 'outputDriverUpdate';
   config: OutputDriverConfig;
+  universeOutputs: UniverseOutputs;
   driverStatus: 'connected' | 'disconnected' | 'error';
 }
 
