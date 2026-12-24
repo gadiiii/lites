@@ -115,8 +115,8 @@ const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('addFixture'), name: z.string().min(1), address: z.number().int().min(1).max(512), universe: UniverseSchema.optional(), profileId: z.string().min(1), ...MountingShape }),
   z.object({ type: z.literal('updateFixture'), fixtureId: z.string().min(1), changes: z.object({ name: z.string().min(1).optional(), address: z.number().int().min(1).max(512).optional(), universe: UniverseSchema.optional(), profileId: z.string().min(1).optional(), ...MountingShape }) }),
   z.object({ type: z.literal('deleteFixture'), fixtureId: z.string().min(1) }),
-  z.object({ type: z.literal('addProfile'), name: z.string().min(1), channelCount: z.number().int().min(1).max(512), params: z.record(z.number().int().min(0).max(511)), defaults: FixtureParamsPartialSchema.optional() }),
-  z.object({ type: z.literal('updateProfile'), profileId: z.string().min(1), changes: z.object({ name: z.string().min(1).optional(), channelCount: z.number().int().min(1).max(512).optional(), params: z.record(z.number().int().min(0).max(511)).optional(), defaults: FixtureParamsPartialSchema.optional() }) }),
+  z.object({ type: z.literal('addProfile'), name: z.string().min(1), channelCount: z.number().int().min(1).max(512), params: z.record(z.number().int().min(0).max(511)), defaults: FixtureParamsPartialSchema.optional(), dimsWithColor: z.boolean().optional() }),
+  z.object({ type: z.literal('updateProfile'), profileId: z.string().min(1), changes: z.object({ name: z.string().min(1).optional(), channelCount: z.number().int().min(1).max(512).optional(), params: z.record(z.number().int().min(0).max(511)).optional(), defaults: FixtureParamsPartialSchema.optional(), dimsWithColor: z.boolean().optional() }) }),
   z.object({ type: z.literal('deleteProfile'), profileId: z.string().min(1) }),
 
   // Groups
@@ -712,7 +712,7 @@ export class WsServer {
         break;
       }
       case 'addProfile': {
-        this.patch.addProfile(msg.name, msg.channelCount, msg.params, msg.defaults);
+        this.patch.addProfile(msg.name, msg.channelCount, msg.params, msg.defaults, msg.dimsWithColor);
         this.syncStateFromPatch();
         this.persistence.scheduleSave(this.showState);
         this.broadcastPatchUpdate();

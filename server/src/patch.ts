@@ -13,7 +13,7 @@
  */
 
 import { randomUUID } from 'crypto';
-import { CENTER, isFineChannel, Mounting, usedUniverses, FixtureDef, FixtureParams, Group, Profile, ShowState } from '@lites/shared';
+import { CENTER, dimsWithColor, isFineChannel, Mounting, usedUniverses, FixtureDef, FixtureParams, Group, Profile, ShowState } from '@lites/shared';
 import { DmxEngine, channelIndex, eachByte } from './dmxEngine.js';
 
 /** Map key separator — param names can't contain NUL */
@@ -289,14 +289,17 @@ export class Patch {
 
   // ── CRUD: Profiles ─────────────────────────────────────────────────────────
 
-  addProfile(name: string, channelCount: number, params: Record<string, number>, defaults?: Record<string, number>): Profile {
+  addProfile(
+    name: string, channelCount: number, params: Record<string, number>,
+    defaults?: Record<string, number>, dimsWithColor?: boolean,
+  ): Profile {
     const id = randomUUID().slice(0, 8);
-    const profile: Profile = { id, name, channelCount, params, ...(defaults && { defaults }) };
+    const profile: Profile = { id, name, channelCount, params, ...(defaults && { defaults }), ...(dimsWithColor !== undefined && { dimsWithColor }) };
     this.profiles[id] = profile;
     return profile;
   }
 
-  updateProfile(profileId: string, changes: { name?: string; channelCount?: number; params?: Record<string, number>; defaults?: Record<string, number> }): Profile | null {
+  updateProfile(profileId: string, changes: { name?: string; channelCount?: number; params?: Record<string, number>; defaults?: Record<string, number>; dimsWithColor?: boolean }): Profile | null {
     const profile = this.profiles[profileId];
     if (!profile) return null;
     const updated: Profile = { ...profile, ...changes };
@@ -373,23 +376,27 @@ export class Patch {
   /**
    * Tell the engine which channels carry light, for grand master + blackout.
    * A fixture with a dimmer channel is controlled through it; one without
-   * (e.g. a plain RGB bar) has its emitter channels scaled directly.
+   * (e.g. a plain RGB bar) has its emitter channels scaled directly. Some have
+   * a dimmer that colors ignore; their emitters follow it (dimsWithColor).
    */
   private updateDimmerIndices(): void {
     const indices: number[] = [];
+    const colorDimmers: Array<{ dimmer: number; colors: number[] }> = [];
     for (const fixture of Object.values(this.fixtures)) {
       const profile = this.profiles[fixture.profileId];
       if (!profile) continue;
+      const colors = EMITTER_PARAMS.filter((name) => profile.params[name] !== undefined)
+        .map((name) => channelIndex(fixture, profile.params[name]));
       const dimmerOffset = profile.params['dimmer'];
       if (dimmerOffset !== undefined) {
-        indices.push(channelIndex(fixture, dimmerOffset));
-        continue;
-      }
-      for (const name of EMITTER_PARAMS) {
-        const off = profile.params[name];
-        if (off !== undefined) indices.push(channelIndex(fixture, off));
+        const dimmer = channelIndex(fixture, dimmerOffset);
+        indices.push(dimmer);
+        if (dimsWithColor(profile)) colorDimmers.push({ dimmer, colors });
+      } else {
+        indices.push(...colors);
       }
     }
     this.engine.registerIntensityIndices(indices);
+    this.engine.registerColorDimmers(colorDimmers);
   }
 }

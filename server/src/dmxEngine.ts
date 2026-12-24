@@ -83,6 +83,9 @@ export class DmxEngine {
   /** Universe indices that carry light output (scaled by master, zeroed by blackout). */
   private intensityIndices: Uint16Array = new Uint16Array(0);
 
+  /** Lights that ignore their dimmer in color: their color channels follow it instead. */
+  private colorDimmers: Array<{ dimmer: number; colors: number[] }> = [];
+
   private readonly output: DMXOutput;
   private tickTimer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
@@ -151,6 +154,12 @@ export class DmxEngine {
   /** Register which absolute channel indices (0-based) carry intensity. */
   registerIntensityIndices(indices: number[]): void {
     this.intensityIndices = Uint16Array.from(indices.filter((i) => i >= 0 && i < BUFFER_SIZE));
+  }
+
+  /** Register the lights whose color channels have to be scaled by their dimmer channel. */
+  registerColorDimmers(list: Array<{ dimmer: number; colors: number[] }>): void {
+    const ok = (i: number) => i >= 0 && i < BUFFER_SIZE;
+    this.colorDimmers = list.filter((l) => ok(l.dimmer)).map((l) => ({ dimmer: l.dimmer, colors: l.colors.filter(ok) }));
   }
 
   /** @deprecated alias kept for callers that predate intensity tracking */
@@ -232,6 +241,12 @@ export class DmxEngine {
     } else if (this.masterDimmer < 255) {
       const scale = this.masterDimmer / 255;
       for (let i = 0; i < idx.length; i++) this.frame[idx[i]] = Math.round(this.frame[idx[i]] * scale);
+    }
+    // Last, so the dimmer already holds effects, master and blackout. It is still
+    // sent as well: these lights do use it for their built-in programs.
+    for (const { dimmer, colors } of this.colorDimmers) {
+      const level = this.frame[dimmer] / 255;
+      for (const i of colors) this.frame[i] = Math.round(this.frame[i] * level);
     }
     return this.frame;
   }
