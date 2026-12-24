@@ -224,7 +224,7 @@ Every frame (default 40 fps) is composed in layers, lowest priority first:
 |-------|------------|-------|
 | Base | Direct edits, presets, cues, fades, MIDI, OSC | The programmer's look; persisted |
 | Overlay | Effects, then timelines | Frame-only — stopping one simply reveals the base |
-| Grand master | Master fader | Scales dimmer channels, or the colour channels of fixtures with no dimmer |
+| Grand master | Master fader | Scales dimmer channels, or the colour channels of fixtures with no dimmer or one that colors ignore |
 | Blackout | Blackout button | Zeroes intensity only — pan/tilt/gobo stay put |
 
 The loop is scheduled against absolute times so it doesn't drift.
@@ -240,6 +240,7 @@ Effects run in the overlay layer, so pausing one brings the look underneath stra
 ### Moving lights
 
 - **Setup:** make a profile from the *Moving head* template, or import one, then add the light. `panFine` and `tiltFine` name the 16-bit fine channels; lites fills them in for smooth movement. If a light hangs upside down, flip or swap its axes in the fixture's settings.
+- **A light that changes color but ignores the dimmer:** some lights only use their dimmer channel for built-in programs. Edit the profile in Setup and turn on **Dim using the colors**, so the dimmer, master, blackout and dimmer effects all work. The Chauvet SlimPAR T12 BT is recognized by its name.
 - **Starting values** in the profile open a shutter that is closed at 0. New lights start centered.
 - **Aiming:** select the lights on Live and open *Position*. *Fine* nudges each light from where it is.
 - **Saved positions** store the aim of each light. Presets and cues remember which position a light was at when they were saved, so re-aiming *Pulpit* updates every one that uses it.

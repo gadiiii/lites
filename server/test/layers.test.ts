@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { makeRig } from './helpers.js';
+import { makeRig, makeShow } from './helpers.js';
 import { FadeEngine } from '../src/fadeEngine.js';
 import { CuelistEngine } from '../src/cuelistEngine.js';
 import { EffectsEngine } from '../src/effectsEngine.js';
@@ -149,5 +149,56 @@ describe('timelines', () => {
     const start = timeline['playback'].get(tl.id)!.startRealMs;
     expect(ch(engine.renderFrame(start + 4000 + 1500), 2)).toBe(128);
     expect(timeline.getPlayback()[tl.id].playing).toBe(true);
+  });
+});
+
+describe('lights whose dimmer channel is ignored in color', () => {
+  function setupSlimPar(profile: object = {}) {
+    const show = makeShow();
+    show.profiles.RGBD = {
+      id: 'RGBD', name: 'Chauvet SlimPAR T12 BT (7ch)', channelCount: 7,
+      params: { red: 0, green: 1, blue: 2, strobe: 3, auto: 4, speed: 5, dimmer: 6 }, ...profile,
+    };
+    show.fixtures.par.address = 1;
+    show.fixtureParams.par = { dimmer: 128, red: 255, green: 100, blue: 0, strobe: 9, auto: 0, speed: 0 } as any;
+    const rig = makeRig(show);
+    return { ...rig, sent: (t = 0) => Array.from(rig.engine.renderFrame(t).slice(0, 7)) };
+  }
+
+  it('dims the colors and leaves the other channels alone', () => {
+    const { sent, patch } = setupSlimPar();
+    expect(sent()).toEqual([128, 50, 0, 9, 0, 0, 128]);
+    expect(sent()).toEqual([128, 50, 0, 9, 0, 0, 128]); // not dimmed again each frame
+    expect(patch.getFixtureParams().par.red).toBe(255);
+  });
+
+  it('follows master, blackout and dimmer effects', () => {
+    const { engine, patch, sent } = setupSlimPar();
+    patch.applyFixtureParams('par', { dimmer: 255 } as any);
+    engine.setMasterDimmer(51);
+    expect(sent().slice(0, 3)).toEqual([51, 20, 0]);
+    engine.setMasterDimmer(255);
+    engine.setBlackout(true);
+    expect(sent().slice(0, 3)).toEqual([0, 0, 0]);
+    engine.setBlackout(false);
+
+    const effects = new EffectsEngine(patch);
+    effects.init([]);
+    engine.registerOverlayProcessor((t) => effects.tick(t));
+    const inst = effects.addInstance('dim-strobe-slow', ['par'], { min: 0, max: 255 })!;
+    expect(sent(inst.startTime + 750).slice(0, 3)).toEqual([0, 0, 0]);
+    expect(sent(inst.startTime + 1250).slice(0, 3)).toEqual([255, 100, 0]);
+  });
+
+  it('is only used where the profile or the model calls for it', () => {
+    expect(setupSlimPar({ dimsWithColor: false }).sent().slice(0, 3)).toEqual([255, 100, 0]);
+    expect(setupSlimPar({ name: 'Some par' }).sent().slice(0, 3)).toEqual([255, 100, 0]);
+    expect(setupSlimPar({ name: 'Some par', dimsWithColor: true }).sent().slice(0, 3)).toEqual([128, 50, 0]);
+  });
+
+  it('can be turned on for a light already in the show', () => {
+    const { patch, sent } = setupSlimPar({ name: 'Some par' });
+    patch.updateProfile('RGBD', { dimsWithColor: true });
+    expect(sent().slice(0, 3)).toEqual([128, 50, 0]);
   });
 });

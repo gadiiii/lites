@@ -7,7 +7,7 @@ import type { Group, Mounting, Profile, FixtureDef } from '../types.js';
 import OflSearchModal from './OflSearchModal.js';
 import type { useWebSocket } from '../ws/useWebSocket.js';
 import { useViewportClass } from '../useViewport.js';
-import { DMX_CHANNELS, isFineChannel, MAX_UNIVERSES } from '@lites/shared';
+import { DMX_CHANNELS, dimsWithColor, isFineChannel, MAX_UNIVERSES } from '@lites/shared';
 
 interface Props { ws: ReturnType<typeof useWebSocket>; }
 
@@ -172,7 +172,7 @@ function FixtureForm({
 // ── Add/Edit profile form ──────────────────────────────────────────────────────────
 function ProfileForm({ editProfile, onSave, onCancel }: {
   editProfile?: Profile;
-  onSave: (name: string, channelCount: number, params: Record<string, number>, defaults: Record<string, number>) => void;
+  onSave: (name: string, channelCount: number, params: Record<string, number>, defaults: Record<string, number>, dimsWithColor?: boolean) => void;
   onCancel: () => void;
 }) {
   // Channels are numbered from 1 here, the way fixture manuals do
@@ -186,9 +186,13 @@ function ProfileForm({ editProfile, onSave, onCancel }: {
   );
   const [count, setCount] = useState(editProfile ? String(editProfile.channelCount) : '');
 
+  const [colorDim, setColorDim] = useState(!!editProfile && dimsWithColor(editProfile));
+  const [colorDimSet, setColorDimSet] = useState(editProfile?.dimsWithColor !== undefined);
+
   const last = Math.max(1, ...params.map((p) => Number(p.channel) || 1));
   const channelCount = Math.min(DMX_CHANNELS, Math.max(last, Number(count) || 0)); // some lights have channels you don't use
   const names = params.map((p) => p.key.trim()).filter(Boolean);
+  const canColorDim = names.includes('dimmer') && names.includes('red');
   const problem = !name.trim() ? 'Give it a name'
     : new Set(names).size < names.length ? 'Two channels have the same name'
     : new Set(params.map((p) => p.channel)).size < params.length ? 'Two rows use the same channel number' : null;
@@ -209,7 +213,8 @@ function ProfileForm({ editProfile, onSave, onCancel }: {
       const key = p.key.trim();
       if (key && p.start !== '' && !isFineChannel(paramMap, key)) defaults[key] = Math.max(0, Math.min(255, Number(p.start) || 0));
     }
-    onSave(name.trim(), channelCount, paramMap, defaults);
+    // Sent only once it's a choice, or a known model keeps being recognized by its name
+    onSave(name.trim(), channelCount, paramMap, defaults, canColorDim && (colorDimSet || colorDim) ? colorDim : undefined);
   };
 
   return (
@@ -278,6 +283,15 @@ function ProfileForm({ editProfile, onSave, onCancel }: {
         Channels in total
         <Input type="number" min={last} max={DMX_CHANNELS} style={{ width: 72 }} value={count} placeholder={String(last)} onChange={(e) => setCount(e.target.value)} />
       </label>
+      {canColorDim && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, marginTop: 6, fontSize: 14 }}>
+          <input
+            type="checkbox" checked={colorDim} style={{ width: 20, height: 20, flexShrink: 0 }}
+            onChange={(e) => { setColorDim(e.target.checked); setColorDimSet(true); }}
+          />
+          Dim using the colors. Turn this on if the light changes color but ignores the dimmer.
+        </label>
+      )}
       {problem && names.length > 0 && <div role="status" style={{ marginTop: 8, fontSize: 13, color: T.danger }}>{problem}</div>}
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
         <Btn variant="primary" onClick={handleSave} disabled={!!problem}>{editProfile ? 'Save changes' : 'Add profile'}</Btn>
@@ -332,9 +346,10 @@ export default function PatchPage({ ws }: Props) {
     }
   };
 
-  const handleSaveProfile = (name: string, channelCount: number, params: Record<string, number>, defaults: Record<string, number>) => {
-    if (editProfileId) ws.send({ type: 'updateProfile', profileId: editProfileId, changes: { name, channelCount, params, defaults } });
-    else ws.send({ type: 'addProfile', name, channelCount, params, defaults });
+  const handleSaveProfile = (name: string, channelCount: number, params: Record<string, number>, defaults: Record<string, number>, dimsWithColor?: boolean) => {
+    const profile = { name, channelCount, params, defaults, dimsWithColor };
+    if (editProfileId) ws.send({ type: 'updateProfile', profileId: editProfileId, changes: profile });
+    else ws.send({ type: 'addProfile', ...profile });
     setShowAddProfile(false);
     setEditProfileId(null);
   };

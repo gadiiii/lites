@@ -15,6 +15,20 @@ export interface Profile {
   params: Record<string, number>;
   /** Values a newly added fixture starts with, where 0 won't do. Pan and tilt start centered. */
   defaults?: Record<string, number>;
+  /** See dimsWithColor(). Left out: decided by the model. */
+  dimsWithColor?: boolean;
+}
+
+/** Models whose dimmer channel only works on their built-in programs, from their manuals. */
+const PROGRAM_DIMMER_ONLY = [/slimpar t12 ?bt/i];
+
+/**
+ * True when a light ignores its dimmer channel while showing a color, so lites
+ * has to dim the color channels instead.
+ */
+export function dimsWithColor(p: Pick<Profile, 'name' | 'params' | 'dimsWithColor'>): boolean {
+  if (p.params['dimmer'] === undefined || p.params['red'] === undefined) return false;
+  return p.dimsWithColor ?? PROGRAM_DIMMER_ONLY.some((model) => model.test(p.name));
 }
 
 /** True for a channel that only carries the low byte of pan or tilt. */
@@ -503,12 +517,13 @@ export interface AddProfileMsg {
   channelCount: number;
   params: Record<string, number>;
   defaults?: Record<string, number>;
+  dimsWithColor?: boolean;
 }
 
 export interface UpdateProfileMsg {
   type: 'updateProfile';
   profileId: string;
-  changes: { name?: string; channelCount?: number; params?: Record<string, number>; defaults?: Record<string, number> };
+  changes: { name?: string; channelCount?: number; params?: Record<string, number>; defaults?: Record<string, number>; dimsWithColor?: boolean };
 }
 
 export interface DeleteProfileMsg {
